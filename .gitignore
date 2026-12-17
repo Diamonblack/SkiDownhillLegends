@@ -1,0 +1,24 @@
+Binaries/
+Intermediate/
+.vs/
+Saved/
+DerivedDataCache/
+*.sln
+*.suo
+*.VC.db
+*.user
+Geo/.venv/
+Geo/Raw/
+Geo/FIS/pdf_sources/
+Geo/FIS/*.pdf
+Geo/FIS/*.txt
+
+# Public source distribution
+/*
+!/.gitignore
+!/.gitattributes
+!/.github/
+!/Source/
+!/Config/
+!/AlpinRacing.uproject
+!/Build-Unreal.ps1

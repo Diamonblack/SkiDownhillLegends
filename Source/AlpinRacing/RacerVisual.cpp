@@ -1,0 +1,164 @@
+#include "RacerVisual.h"
+
+#include "Animation/AnimSequence.h"
+#include "Components/PoseableMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "GameFramework/Actor.h"
+#include "UObject/UObjectGlobals.h"
+#include "Math/RotationMatrix.h"
+
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+
+namespace {
+constexpr const TCHAR* ClipNames[] = {
+    TEXT("Glide"),TEXT("RaceTuck"),TEXT("EdgeLeft"),TEXT("EdgeRight"),TEXT("Takeoff"),
+    TEXT("Flight"),TEXT("Land"),TEXT("Compress"),TEXT("CarveCycle"),TEXT("TuckIn")
+};
+bool IsOriginalRig(const UPoseableMeshComponent* Mesh){
+    static const FName LeftHeel(TEXT("frs_l"));
+    return Mesh->GetBoneIndex(LeftHeel)!=INDEX_NONE;
+}
+FName HandAnchor(const UPoseableMeshComponent* Mesh,bool Right){
+    if(IsOriginalRig(Mesh))return Right?TEXT("ctrl_stk_r"):TEXT("ctrl_stk_l");
+    return Right?TEXT("finger3-1_R"):TEXT("finger3-1_L");
+}
+struct FVisualSet {
+    USkeletalMesh* Asset=nullptr;
+    UAnimSequence* Animations[UE_ARRAY_COUNT(ClipNames)]{};
+    bool Load(const FString& Name){
+        const FString Folder=Name==TEXT("AlpinRacer")?TEXT("/Game/AlpinKit/Athlete/AlpinRacer/SkeletalMeshes/"):
+            FString::Printf(TEXT("/Game/SC16Rider/%s/SkeletalMeshes/"),*Name);
+        auto Path=[&](const FString& Item){return Folder+Item+TEXT(".")+Item;};
+        Asset=LoadObject<USkeletalMesh>(nullptr,*Path(Name));
+        if(!Asset)return false;
+        for(int32 I=0;I<UE_ARRAY_COUNT(ClipNames);++I){
+            UAnimSequence* A=LoadObject<UAnimSequence>(nullptr,*Path(Name+ClipNames[I]));
+            if(!A||A->GetSkeleton()!=Asset->GetSkeleton()||A->GetPlayLength()<=0.f)return false;
+            Animations[I]=A;
+        }
+        return true;
+    }
+};
+}
+
+FName RacerAnkle(const UPoseableMeshComponent* Mesh,bool Right){
+    if(IsOriginalRig(Mesh))return Right?TEXT("frs_r"):TEXT("frs_l");
+    return Right?TEXT("foot_R"):TEXT("foot_L");
+}
+
+UPoseableMeshComponent* CreateRacerVisual(AActor* Owner,FAlpinMotionBank& Clips){
+    FString Rider;
+    FParse::Value(FCommandLine::Get(),TEXT("Rider="),Rider);
+    const TCHAR* Name=Rider.Equals(TEXT("Sport"),ESearchCase::IgnoreCase)?TEXT("SC16Sport"):
+        Rider.Equals(TEXT("Woman"),ESearchCase::IgnoreCase)?TEXT("SC16Woman"):
+        Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase)?TEXT("AlpinRacer"):TEXT("SC16Rider");
+    FVisualSet Set;
+    if(!Set.Load(Name)){
+        if(Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase)||!Set.Load(TEXT("AlpinRacer")))return nullptr;
+    }
+    USkeletalMesh* Asset=Set.Asset;
+    Clips.Reset();
+    // Sample the ten authored clips once. Each pose contains parent-relative
+    // joint transforms so blending preserves the lengths of the limbs.
+    auto* Sampler=NewObject<USkeletalMeshComponent>(Owner);
+    Sampler->SetSkeletalMesh(Asset);
+    Sampler->SetVisibility(false);
+    Sampler->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Sampler->SetCanEverAffectNavigation(false);
+    Sampler->RegisterComponent();
+    Sampler->SetComponentTickEnabled(false);
+    Sampler->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+    auto* Mesh=NewObject<UPoseableMeshComponent>(Owner,TEXT("AlpinRacerVisual"));
+    Mesh->SetSkinnedAssetAndUpdate(Asset);
+    Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Mesh->SetGenerateOverlapEvents(false);
+    Mesh->SetCanEverAffectNavigation(false);
+    Mesh->SetupAttachment(Owner->GetRootComponent());
+    Mesh->RegisterComponent();
+    for(UAnimSequence* A:Set.Animations){
+        Sampler->PlayAnimation(A,false);
+        Sampler->SetPlayRate(0.f);
+        const int32 Count=FMath::Max(1,FMath::RoundToInt(A->GetPlayLength()*30.f));
+        auto& Clip=Clips.AddDefaulted_GetRef();
+        for(int32 I=0;I<=Count;++I){
+            Sampler->SetPosition(A->GetPlayLength()*I/Count,false);
+            Sampler->TickAnimation(0.f,false);
+            Sampler->RefreshBoneTransforms();
+            Clip.Add(Sampler->GetBoneSpaceTransforms());
+            if(Clip.Last().Num()!=Mesh->GetNumBones()){
+                Clips.Reset();break;
+            }
+        }
+        if(!Clips.Num())break;
+    }
+    Sampler->DestroyComponent();
+    const bool Anchors=Mesh->GetBoneIndex(RacerAnkle(Mesh,false))!=INDEX_NONE && Mesh->GetBoneIndex(RacerAnkle(Mesh,true))!=INDEX_NONE
+        && Mesh->GetBoneIndex(HandAnchor(Mesh,false))!=INDEX_NONE && Mesh->GetBoneIndex(HandAnchor(Mesh,true))!=INDEX_NONE;
+    UE_LOG(LogTemp,Display,TEXT("ALPIN_ATHLETE clips=%d bones=%d anchors=%d model=%s slots=%d"),Clips.Num(),Mesh->GetNumBones(),
+        int32(Anchors),*Asset->GetName(),Mesh->GetNumMaterials());
+    if(!Anchors||Clips.Num()!=UE_ARRAY_COUNT(ClipNames)){Mesh->DestroyComponent();return nullptr;}
+    return Mesh;
+}
+
+bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clips,const alpin::State& S){
+    if(!IsValid(Mesh) || Clips.Num()!=UE_ARRAY_COUNT(ClipNames))return false;
+    auto& Bones=Mesh->BoneSpaceTransforms;
+    if(Bones.Num()!=Clips[0][0].Num())return false;
+    auto Layer=[&](int32 Index,double Phase,double Weight=1.){
+        if(Weight<=0.)return;
+        const auto& Clip=Clips[Index];
+        const int32 End=Clip.Num()-1;
+        double Frame=Phase<0.?std::fmod(S.tick*30./alpin::Hz,double(End)):alpin::clamp(Phase,0.,1.)*End;
+        const int32 A=FMath::Min(int32(Frame),End-1);
+        for(int32 B=0;B<Bones.Num();++B){
+            FTransform Sample;
+            Sample.Blend(Clip[A][B],Clip[A+1][B],Frame-A);
+            if(Weight>=1.)Bones[B]=Sample;
+            else Bones[B].BlendWith(Sample,Weight);
+        }
+    };
+    // All weights and phases derive from the current replay frame. Starting,
+    // scrubbing and pausing never depend on the previous render frame.
+    if(S.tuck<.02)Layer(0,-1.);
+    else if(S.tuck>.98)Layer(1,-1.);
+    else Layer(9,S.tuck);
+    const double Turn=alpin::clamp(std::abs(S.steer)/.88,0.,1.);
+    Layer(S.steer<0?2:3,-1.,Turn*Turn*(3.-2.*Turn));
+    if(!S.grounded){
+        Layer(4,S.air/.17,alpin::clamp(S.air/.06,0.,1.));
+        Layer(5,-1.,alpin::clamp((S.air-.12)/.08,0.,1.));
+    }else if(S.impact>.005){
+        if(S.impact>.22)Layer(6,.5-.4*S.impact,alpin::clamp((S.impact-.22)*4.,0.,1.));
+        Layer(7,1.-alpin::clamp(S.impact*2.,0.,.55),alpin::clamp(S.impact*4.,0.,1.)*alpin::clamp((.47-S.impact)*4.,0.,1.));
+    }
+    Mesh->MarkRefreshTransformDirty();
+    Mesh->RefreshBoneTransforms();
+
+    // The UE import faces +Y, with the left foot on +X. Use both ski
+    // contact points for banking and the ski direction for airborne pitch.
+    const auto P=alpin::pose(S);
+    auto Vec=[](alpin::V V){return FVector(V.x,V.y,V.z);};
+    const FVector Along=Vec(P.tips[0]+P.tips[1]-P.tails[0]-P.tails[1])-FVector(0,0,.11);
+    const FVector Across=Vec(P.feet[1]-P.feet[0]);
+    const FQuat Base=FRotationMatrix::MakeFromXY(Along,Across).ToQuat();
+    const FQuat Rotation=Base*FRotator(0,-90,0).Quaternion();
+    const FVector Boots=(Mesh->GetBoneLocation(RacerAnkle(Mesh,false),EBoneSpaces::ComponentSpace)
+        +Mesh->GetBoneLocation(RacerAnkle(Mesh,true),EBoneSpaces::ComponentSpace))*.5;
+    // The supplied boots measure 11 cm in a tuck and about 9.5 cm on edge.
+    // The sole rolls over its outer rim partway through the edge transition.
+    const FVector Contact=Vec(P.feet[0]+P.feet[1])*50.;
+    const double Bank=S.grounded?Turn*Turn*(3.-2.*Turn):0.;
+    const double Ankle=3.7+(IsOriginalRig(Mesh)?11.+4.4*Bank-6.*Bank*Bank:10.+std::abs(S.steer));
+    const FVector Origin=Contact+Base.GetUpVector()*Ankle-Rotation.RotateVector(Boots);
+    Mesh->SetWorldLocationAndRotation(Origin,Rotation,false,nullptr,ETeleportType::TeleportPhysics);
+    return true;
+}
+
+bool GetRacerHandPositions(const UPoseableMeshComponent* Mesh,FVector& Left,FVector& Right){
+    if(!IsValid(Mesh))return false;
+    Left=Mesh->GetBoneLocation(HandAnchor(Mesh,false),EBoneSpaces::WorldSpace);
+    Right=Mesh->GetBoneLocation(HandAnchor(Mesh,true),EBoneSpaces::WorldSpace);
+    return true;
+}
