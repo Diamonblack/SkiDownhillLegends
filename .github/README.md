@@ -2,7 +2,11 @@
 
 *Every hundredth counts.*
 
-A downhill ski racing prototype for Windows built with Unreal Engine 5.9 and C++. The source includes the race simulation, course profiles and procedural mountain generation.
+When the original *Ski Challenge* was discontinued on PC, we missed the thrill of racing the same course again and again to shave a hundredth of a second off our best time. We kept looking for a PC successor that captured that feeling with modern visuals and physics. We still haven't found one, so we started building **Ski Downhill Legends**.
+
+## About the project
+
+Ski Downhill Legends is a downhill ski racing prototype for Windows built with Unreal Engine 5.9 and C++. The source includes the race simulation, course profiles and procedural mountain generation.
 
 ## Build the editor target
 
