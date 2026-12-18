@@ -6,7 +6,7 @@ public class AlpinRacing : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] {
-            "Core", "CoreUObject", "Engine", "InputCore", "HTTP", "ProceduralMeshComponent"
+            "Core", "CoreUObject", "Engine", "InputCore", "SlateCore", "HTTP", "Json", "ProceduralMeshComponent"
         });
     }
 }

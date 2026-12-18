@@ -1,9 +1,13 @@
 #include "AlpinMode.h"
+#include "RacingMode.h"
+#include "ModernCourse.h"
+#include "AlpineRegion.h"
 #include "RacerVisual.h"
 #include "SkiVisual.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -14,6 +18,8 @@
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "ProceduralMeshComponent.h"
 
 namespace {
@@ -35,6 +41,11 @@ struct FAlpinBatch {
         Tri(A,B,C);Tri(A,C,D);
         UV.Append({FVector2D(U0,1),FVector2D(U1,1),FVector2D(U1,0),
                    FVector2D(U0,1),FVector2D(U1,0),FVector2D(U0,0)});
+    }
+    void NetUV(FVector A,FVector B,FVector C,FVector D,double U0,double U1,double VBot,double VTop){
+        Tri(A,B,C);Tri(A,C,D);
+        UV.Append({FVector2D(U0,VBot),FVector2D(U1,VBot),FVector2D(U1,VTop),
+                   FVector2D(U0,VBot),FVector2D(U1,VTop),FVector2D(U0,VTop)});
     }
     TArray<FProcMeshTangent> Tangents;
     TArray<int32> I;
@@ -59,7 +70,7 @@ struct FAlpinBatch {
         }
     }
 };
-double Terrain(double X,double Y){
+double BasicTerrain(double X,double Y){
     const double D=std::abs(Y-alpin::center(X));
     if(D<18.)return alpin::height(X,Y);
     const double R=D-18.;
@@ -75,46 +86,72 @@ double Terrain(double X,double Y){
 }
 
 void AAlpinRacer::BuildMountain(){
+    if(alpin::Original&&!FParse::Param(FCommandLine::Get(),TEXT("SC16TrackOnly"))){
+        SnowReady=BuildSC16World();
+        if(!SnowReady){
+            UE_LOG(LogTemp,Error,TEXT("SC16 scene load failed. Rebuild with python Tools/ImportSC16World.py"));
+            SetActorTickEnabled(false);
+            FPlatformMisc::RequestExit(false);
+        }
+        return;
+    }
     auto Add=[this](USceneComponent* Part){
         Part->SetupAttachment(GetRootComponent());
         Part->RegisterComponent();
     };
+    const bool Winter=!RacingMode::SourceOnly()&&!FParse::Param(FCommandLine::Get(),TEXT("AlpinBasicWorld"));
+    const int32 ChunkEnd=FMath::CeilToInt(alpin::Finish/120.)+1;
+    FAlpineRegion Landscape;
+    if(Winter&&alpin::Practice&&!alpin::Original&&!FParse::Param(FCommandLine::Get(),TEXT("AlpinSimpleHills"))){
+        if(!Landscape.Load(UTF8_TO_TCHAR(alpin::Practice->key),ChunkEnd*120.))
+            UE_LOG(LogTemp,Warning,TEXT("ALPINE_LAND unavailable, using procedural hills"));
+    }
+    const auto Terrain=[&Landscape](double X,double Y){
+        return Landscape.Ready()?Landscape.Height(X,Y):BasicTerrain(X,Y);
+    };
     auto* Atmos=NewObject<USkyAtmosphereComponent>(this);
+    if(Landscape.Ready()){
+        Atmos->TransformMode=ESkyAtmosphereTransformMode::PlanetTopAtComponentTransform;
+        Atmos->SetRelativeLocation(FVector(0,0,-100.*Landscape.StartAltitude()));
+    }
     Add(Atmos);
     auto* Sun=NewObject<UDirectionalLightComponent>(this);
     Sun->SetMobility(EComponentMobility::Movable);
-    Sun->SetRelativeRotation(FRotator(-46.,-68.,0.));
-    Sun->SetLightColor(FLinearColor(1.f,.96f,.9f));
-    Sun->SetIntensity(3.9f);
+    // Crisp winter alpine sun (-35 deg, -48 deg azimuth) clears valley ridges while casting long diagonal blue winter shadows!
+    Sun->SetRelativeRotation(Winter?FRotator(-35.,-48.,0.):FRotator(-46.,-68.,0.));
+    Sun->SetLightColor(Winter?FLinearColor(1.f,.96f,.90f):FLinearColor(1.f,.96f,.9f));
+    Sun->SetIntensity(Winter?4.25f:3.9f);
     Sun->SetAtmosphereSunLight(true);
-    Sun->DynamicShadowDistanceMovableLight=22000.f;
+    Sun->DynamicShadowDistanceMovableLight=24000.f;
+    Sun->ContactShadowLength=0.075f;
     Add(Sun);
     auto* Sky=NewObject<USkyLightComponent>(this);
     Sky->SetMobility(EComponentMobility::Movable);
-    Sky->SetIntensity(1.52f);Add(Sky);
+    Sky->SetIntensity(Winter?1.48f:1.52f);Add(Sky);
     auto* Fog=NewObject<UExponentialHeightFogComponent>(this);
     Fog->SetRelativeLocation(FVector(0,0,-26000));
-    Fog->SetFogDensity(.009f);
-    Fog->SetFogHeightFalloff(.12f);
-    Fog->SetStartDistance(6800.f);
-    Fog->SetFogInscatteringColor(FLinearColor(.46f,.65f,.91f));
+    Fog->SetFogDensity(Landscape.Ready()?.00086f:Winter?.0040f:.009f);
+    Fog->SetFogHeightFalloff(Landscape.Ready()?.011f:.12f);
+    if(Landscape.Ready())Fog->SetFogMaxOpacity(.76f);
+    Fog->SetStartDistance(Winter?13500.f:6800.f);
+    Fog->SetFogInscatteringColor(Winter?FLinearColor(.40f,.60f,.89f):FLinearColor(.46f,.65f,.91f));
     Add(Fog);
-    auto Upload=[this,&Add](FAlpinBatch& Data,FColor Color,UMaterialInterface* Material=nullptr){
+    auto Upload=[this,&Add](FAlpinBatch& Data,FColor Color,UMaterialInterface* Material=nullptr,bool CastShadows=true){
         if(!Data.I.Num())return;
         auto* Mesh=NewObject<UProceduralMeshComponent>(this);
         Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Mesh->SetCanEverAffectNavigation(false);
+        Mesh->SetCastShadow(CastShadows);
         Add(Mesh);
         Mesh->CreateMeshSection_LinearColor(0,Data.P,Data.I,Data.N,Data.UV,
             TArray<FLinearColor>(),Data.Tangents,false,false);
         Mesh->SetMaterial(0,Material?Material:ColorMaterial(Color));
     };
-    auto* Race=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/AlpinKit/Materials/M_SnowRace.M_SnowRace"));
-    auto* Rough=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/AlpinKit/Materials/M_SnowRough.M_SnowRough"));
-    auto* SideSnow=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/AlpinKit/Materials/M_SnowSide.M_SnowSide"));
+    auto* Race=RacingMode::SourceOnly()?nullptr:LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/AlpinKit/Materials/M_SnowRace.M_SnowRace"));
+    auto* Rough=RacingMode::SourceOnly()?nullptr:LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/AlpinKit/Materials/M_SnowRough.M_SnowRough"));
+    auto* SideSnow=RacingMode::SourceOnly()?nullptr:LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/AlpinKit/Materials/M_SnowSide.M_SnowSide"));
     // Reference the supplied assets only when present. The original procedural world
     // remains selectable for a visual comparison and as fallback on partial builds.
-    const bool Winter=!FParse::Param(FCommandLine::Get(),TEXT("AlpinBasicWorld"));
     auto Surface=[Winter](const FString& Suffix)->UMaterialInterface* {
         if(!Winter)return nullptr;
         const FString Id=TEXT("MI_")+Suffix;
@@ -122,7 +159,7 @@ void AAlpinRacer::BuildMountain(){
         return LoadObject<UMaterialInterface>(nullptr,*Path,nullptr,LOAD_NoWarn);
     };
     const FString Trail=alpin::Practice?UTF8_TO_TCHAR(alpin::Practice->key):TEXT("Sonnenjoch");
-    const FString Region=Trail.StartsWith(TEXT("Saslong"))?TEXT("Gro"):
+    const FString Region=alpin::Original?Trail.Mid(4):Trail.StartsWith(TEXT("Saslong"))?TEXT("Gro"):
         Trail.StartsWith(TEXT("Stelvio"))?TEXT("Bor"):Trail.StartsWith(TEXT("Beaver"))?TEXT("Bcr"):
         Trail.StartsWith(TEXT("Lauberhorn"))?TEXT("Wen"):TEXT("Kiz");
     auto* Piste=Surface(TEXT("Piste_")+Region);
@@ -130,14 +167,90 @@ void AAlpinRacer::BuildMountain(){
     auto* Stone=Surface(TEXT("Rock"));
     auto* Bark=Surface(TEXT("Trunk"));
     if(Piste)Race=Piste;
-    constexpr const TCHAR* Pines2027[]={
-        TEXT("/Game/SC16World2027/Forest/Pine01/578428458_lp_tree_01/StaticMeshes/578428458_lp_tree_01.578428458_lp_tree_01"),
-        TEXT("/Game/SC16World2027/Forest/Pine04/2040170080_lp_tree_04/StaticMeshes/2040170080_lp_tree_04.2040170080_lp_tree_04"),
-        TEXT("/Game/SC16World2027/Forest/Pine08/-594496955_lp_tree_08/StaticMeshes/-594496955_lp_tree_08.-594496955_lp_tree_08"),
-        TEXT("/Game/SC16World2027/Forest/Pine10/-1188631495_lp_tree_10/StaticMeshes/-1188631495_lp_tree_10.-1188631495_lp_tree_10"),
-        TEXT("/Game/SC16World2027/Forest/Pine15/1709894722_lp_tree_15/StaticMeshes/1709894722_lp_tree_15.1709894722_lp_tree_15"),
-        TEXT("/Game/SC16World2027/Forest/Pine16/-1946200883_lp_tree_16/StaticMeshes/-1946200883_lp_tree_16.-1946200883_lp_tree_16")
-    };
+    if(const auto* Track=alpin::Original){
+        using Layer=alpin::tracks::RenderPart;
+        auto WorldPoint=[](alpin::sc::Vec Q){return FVector(Q.z,Q.x,Q.y)*100.;};
+        // The visual LOD0, slope and surroundings are the exported scene
+        // meshes. Their topology differs from the original contact grid.
+        ModernCourse::Projection CourseUV;
+        ModernCourse::Snow Snow;
+        if(ModernCourse::Enabled()){
+            Snow.Load(this,Selection.weather);
+            if(Snow.Race){
+                CourseUV.Init(*Track);
+                Race=Snow.Race;Rough=Snow.Rough;SideSnow=Snow.Side;
+                CourseSurface=Snow.Race;
+            }
+        }
+        UMaterialInterface* LayerMaterials[]={Race,Rough,SideSnow,nullptr,Net};
+        const FColor Colors[]={FColor(226,237,249),FColor(220,233,246),FColor(194,216,239),
+                               FColor(26,120,190),FColor(222,69,32)};
+        int32 Faces=0;
+        for(const auto& Part:Track->scenery){
+            FAlpinBatch Batch;
+            Batch.P.Reserve(int32(Part.vertices.size()));Batch.N.Reserve(int32(Part.vertices.size()));
+            Batch.I.Reserve(int32(Part.triangles.size()*3));
+            for(size_t I=0;I<Part.vertices.size();++I){
+                const auto Q=Part.vertices[I];
+                const auto N=Part.normals[I];
+                const FVector Normal=FVector(N.z,N.x,N.y).GetSafeNormal();
+                Batch.P.Add(WorldPoint(Q));Batch.N.Add(Normal);
+                FVector Tangent=FVector::ForwardVector;
+                if(Snow.Race&&(Part.layer==Layer::Piste||Part.layer==Layer::Slope))
+                    Batch.UV.Add(CourseUV.UV(Batch.P.Last(),Tangent));
+                else if(Part.layer==Layer::Piste&&Piste)Batch.UV.Emplace(Q.z,Q.x);
+                Batch.Tangents.Emplace(FVector::VectorPlaneProject(Tangent,Normal).GetSafeNormal(),false);
+            }
+            if(Part.layer==Layer::Net)Batch.Project(300.);
+            for(const auto T:Part.triangles)Batch.I.Append({int32(T.a),int32(T.c),int32(T.b)});
+            Faces+=Batch.I.Num()/3;
+            Upload(Batch,Colors[Part.layer],LayerMaterials[Part.layer],Part.layer!=Layer::Marking);
+        }
+        FAlpinBatch RedFlags,BlueFlags,Posts,Chequers;
+        const FVector Up(0,0,1);
+        if(!BuildOriginalGates())for(int32 I=0;I<alpin::GateCount;++I){
+            const auto& Pair=Track->flags[I];
+            const FVector A=WorldPoint(Pair.left),B=WorldPoint(Pair.right);
+            const FVector Across=(B-A).GetSafeNormal2D();
+            auto& Fabric=I%2?BlueFlags:RedFlags;
+            for(int32 Side:{-1,1}){
+                const FVector Inner=Side<0?A:B,Outer=Inner+Across*(Side*148.);
+                Fabric.Segment(Inner-Up*25.,Inner+Up*210.,3.6);
+                Posts.Segment(Outer-Up*25.,Outer+Up*210.,3.2);
+                Fabric.Quad(Inner+Up*82.,Outer+Up*82.,Outer+Up*194.,Inner+Up*194.);
+            }
+        }
+        // The finish is the last checkpoint. The remaining spline is runout.
+        const float FinishAt=Track->splits.back();
+        const auto Point=Track->pointAt(FinishAt);
+        const FVector Mid=WorldPoint(Point);
+        const FVector Right=WorldPoint(Track->orientation(FinishAt).right).GetSafeNormal2D();
+        auto* Arch=ModernCourse::Enabled()?ModernCourse::Instances(this,TEXT("Course"),TEXT("SM_FinishArch_2027"),180000):nullptr;
+        if(Arch){
+            const FVector Foot(Mid.X,Mid.Y,100.*alpin::height(Point.z,Point.x)-12.);
+            Arch->AddInstance(FTransform(FRotationMatrix::MakeFromYZ(Right,Up).ToQuat(),Foot),true);
+        }
+        const double ArchZ=100.*alpin::height(Point.z,Point.x)+540.;
+        auto Beam=[&](double Lateral,double Lift){
+            const FVector P=Mid+Right*Lateral;
+            return FVector(P.X,P.Y,ArchZ+Lift);
+        };
+        if(!Arch)for(int32 Side:{-1,1}){
+            const FVector Top=Beam(Side*1600.,100.);
+            const double Ground=alpin::height(Top.X*.01,Top.Y*.01);
+            Posts.Segment(FVector(Top.X,Top.Y,(Ground< -90000.?Point.y:Ground)*100.-20.),Top,14.);
+        }
+        if(!Arch)for(int32 I=0;I<64;++I)for(int32 J=0;J<2;++J){
+            auto& Squares=(I+J)%2?Posts:Chequers;
+            const double A=I*50.-1600.,H=J*50.;
+            Squares.Quad(Beam(A,H),Beam(A+50.,H),Beam(A+50.,H+50.),Beam(A,H+50.));
+        }
+        Upload(RedFlags,FColor(215,39,33));Upload(BlueFlags,FColor(18,76,185));
+        Upload(Posts,FColor(248,250,255));Upload(Chequers,FColor(19,31,43));
+        SnowReady=Race&&Rough&&SideSnow&&Faces>0;
+        UE_LOG(LogTemp,Display,TEXT("ALPIN_SC16_WORLD triangles=%d ready=%d"),Faces,int32(SnowReady));
+        return;
+    }
     constexpr const TCHAR* PinesLegacy[]={
         TEXT("/Game/SC16/Forest/Pine01/578428458_lp_tree_01/StaticMeshes/578428458_lp_tree_01.578428458_lp_tree_01"),
         TEXT("/Game/SC16/Forest/Pine04/2040170080_lp_tree_04/StaticMeshes/2040170080_lp_tree_04.2040170080_lp_tree_04"),
@@ -159,8 +272,8 @@ void AAlpinRacer::BuildMountain(){
         return ISM;
     };
     TArray<UInstancedStaticMeshComponent*> Forest;
-    if(Winter)for(int32 P=0;P<UE_ARRAY_COUNT(Pines2027);++P){
-        auto* TreeMesh=LoadObject<UStaticMesh>(nullptr,Pines2027[P],nullptr,LOAD_NoWarn);
+    if(Winter)for(int32 P=0;P<UE_ARRAY_COUNT(ModernCourse::Pines2027);++P){
+        auto* TreeMesh=LoadObject<UStaticMesh>(nullptr,ModernCourse::Pines2027[P],nullptr,LOAD_NoWarn);
         if(!TreeMesh)TreeMesh=LoadObject<UStaticMesh>(nullptr,PinesLegacy[P],nullptr,LOAD_NoWarn);
         if(!TreeMesh)continue;
         auto* Instances=NewObject<UInstancedStaticMeshComponent>(this);
@@ -175,10 +288,37 @@ void AAlpinRacer::BuildMountain(){
     Transforms.SetNum(Forest.Num());
     FRandomStream Grove(671306);
 
-    // 2027 AAA World Meshes (Course Props, Sculpted Dolomite Rocks, Resort Atmosphere)
+    // 2027 Photorealistic FIS World Cup Piste Surfaces (Injected Blue-Ice, Forerunner Ruts, Corduroy Margins,
+    // Airbrushed FIS Blue Dye Lines & Optical Bars, Sastrugi Berms & Steep-Slope Dolomite Rock Exposure)
+    auto* Race2027Base=Winter?LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/SC16World2027/Piste/M_Piste2027_Race.M_Piste2027_Race"),nullptr,LOAD_NoWarn):nullptr;
+    auto* Rough2027=Winter?LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/SC16World2027/Piste/M_Piste2027_Rough.M_Piste2027_Rough"),nullptr,LOAD_NoWarn):nullptr;
+    auto* Side2027=Winter?LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/SC16World2027/Piste/M_Piste2027_Side.M_Piste2027_Side"),nullptr,LOAD_NoWarn):nullptr;
+    const bool UsePiste2027=Race2027Base && Rough2027 && Side2027;
+    if(UsePiste2027){
+        auto* RaceMID=UMaterialInstanceDynamic::Create(Race2027Base,this);
+        if(RaceMID){
+            float IceI=1.05f,CordS=1.00f,DyeI=0.95f;
+            FLinearColor RTint(0.995f,0.998f,1.005f,1.f);
+            if(Region==TEXT("Kiz")){IceI=1.24f;CordS=0.95f;DyeI=0.96f;RTint=FLinearColor(0.99f,0.995f,1.01f,1.f);}
+            else if(Region==TEXT("Gro")){IceI=0.88f;CordS=1.10f;DyeI=0.94f;RTint=FLinearColor(1.01f,1.00f,0.988f,1.f);}
+            else if(Region==TEXT("Bor")){IceI=1.32f;CordS=0.90f;DyeI=0.96f;RTint=FLinearColor(0.96f,0.985f,1.01f,1.f);}
+            else if(Region==TEXT("Wen")){IceI=0.98f;CordS=1.05f;DyeI=0.94f;RTint=FLinearColor(1.00f,1.00f,1.00f,1.f);}
+            else if(Region==TEXT("Bcr")){IceI=0.86f;CordS=1.08f;DyeI=0.92f;RTint=FLinearColor(1.01f,1.00f,0.985f,1.f);}
+            RaceMID->SetScalarParameterValue(TEXT("IceIntensity"),IceI);
+            RaceMID->SetScalarParameterValue(TEXT("CorduroyStrength"),CordS);
+            RaceMID->SetScalarParameterValue(TEXT("BlueDyeIntensity"),DyeI);
+            RaceMID->SetVectorParameterValue(TEXT("RegionTint"),RTint);
+            Race=RaceMID;
+        }else Race=Race2027Base;
+        Rough=Rough2027;
+        SideSnow=Side2027;
+    }
+
+    // 2027 AAA World Meshes (Course Props, Sculpted Dolomite Rocks, FIS Spruce Boughs, Resort Atmosphere)
     auto* FencePostISM=MakeISM(TEXT("/Game/SC16World2027/Course/SM_FencePost_2027/SM_FencePost_2027/StaticMeshes/SM_FencePost_2027.SM_FencePost_2027"),65000,82000);
     auto* GateRedISM=MakeISM(TEXT("/Game/SC16World2027/Course/SM_RaceGate_Red_2027/SM_RaceGate_Red_2027/StaticMeshes/SM_RaceGate_Red_2027.SM_RaceGate_Red_2027"),95000,120000);
     auto* GateBlueISM=MakeISM(TEXT("/Game/SC16World2027/Course/SM_RaceGate_Blue_2027/SM_RaceGate_Blue_2027/StaticMeshes/SM_RaceGate_Blue_2027.SM_RaceGate_Blue_2027"),95000,120000);
+    auto* BoughISM=MakeISM(TEXT("/Game/SC16World2027/Course/SM_SpruceBough_2027/SM_SpruceBough_2027/StaticMeshes/SM_SpruceBough_2027.SM_SpruceBough_2027"),55000,72000);
     constexpr const TCHAR* RockPaths2027[]={
         TEXT("/Game/SC16World2027/Rocks/SM_AlpineRock_01/SM_AlpineRock_01/StaticMeshes/SM_AlpineRock_01.SM_AlpineRock_01"),
         TEXT("/Game/SC16World2027/Rocks/SM_AlpineRock_02/SM_AlpineRock_02/StaticMeshes/SM_AlpineRock_02.SM_AlpineRock_02"),
@@ -186,15 +326,29 @@ void AAlpinRacer::BuildMountain(){
     };
     TArray<UInstancedStaticMeshComponent*> RockISMs;
     for(auto* Path:RockPaths2027)if(auto* RISM=MakeISM(Path,110000,145000))RockISMs.Add(RISM);
+    const int32 OldRocks=RockISMs.Num();
+    TArray<UInstancedStaticMeshComponent*> Saplings;
+    if(Winter&&!FParse::Param(FCommandLine::Get(),TEXT("AlpinSimpleHills"))){
+        for(const TCHAR* Id:{TEXT("SM_Boulder"),TEXT("SM_Scree"),TEXT("SM_SaplingA"),TEXT("SM_SaplingB"),TEXT("SM_SaplingC")}){
+            const FString Path=FString::Printf(TEXT("/Game/Alpine/Nature/%s/%s/StaticMeshes/%s.%s"),Id,Id,Id,Id);
+            const bool Young=FCString::Strstr(Id,TEXT("Sapling"))!=nullptr;
+            if(auto* Group=MakeISM(*Path,Young?16500:48000,Young?22000:65000))
+                (Young?Saplings:RockISMs).Add(Group);
+        }
+    }
+    FRandomStream Fringes(81273);
+    TArray<TArray<FTransform>> YoungTrees;
+    YoungTrees.SetNum(Saplings.Num());
     TArray<TArray<FTransform>> RockTransforms;
     RockTransforms.SetNum(RockISMs.Num());
-    TArray<FTransform> FencePostXforms,GateRedXforms,GateBlueXforms;
+    TArray<FTransform> FencePostXforms,GateRedXforms,GateBlueXforms,BoughXforms;
     FRandomStream RockRNG(202703);
+    FRandomStream BoughRNG(202709);
 
     UE_LOG(LogTemp,Display,TEXT("ALPIN_WORLD region=%s piste=%d net=%d rock=%d wood=%d pines=%d"),
         *Region,int32(Piste!=nullptr),int32(Net!=nullptr),int32(Stone!=nullptr),int32(Bark!=nullptr),Forest.Num());
     SnowReady=Race && Rough && SideSnow;
-    if(Race && !Piste){
+    if(Race && !Piste && !UsePiste2027){
         auto* Packed=UMaterialInstanceDynamic::Create(Race,this);
         Packed->SetScalarParameterValue(TEXT("Tile_cm"),210.f);
         Packed->SetScalarParameterValue(TEXT("NormalStrength"),.27f);
@@ -202,38 +356,53 @@ void AAlpinRacer::BuildMountain(){
     }
     UE_LOG(LogTemp,Display,TEXT("ALPIN_SNOW ready=%d"),int32(SnowReady));
     FRandomStream RNG(1940367);
-    const int32 ChunkEnd=FMath::CeilToInt(alpin::Finish/120.)+1;
     for(int Chunk=-1;Chunk<ChunkEnd;++Chunk){
         const double Start=Chunk*120.;
         FAlpinBatch Ice,Wood,Fir,Caps,Rock,Flags,Nets;
         // A 50 cm racing surface follows the same height function as the ski contacts.
         // Farther out, increasingly wide strips form ridges on both valley walls.
         TArray<double> Offsets;
-        for(double D:{-1450.,-1220.,-1050.,-880.,-760.,-640.,-560.,-500.,-440.,-380.,-325.,-275.,-235.,-195.,-160.,-132.,-106.,-86.,-70.,-57.,-47.,-38.,-31.,-26.,-22.,-19.})Offsets.Add(D);
+        for(double D:{-1450.,-1220.,-1050.,-880.,-760.,-640.,-560.,-500.,-440.,-380.,-325.,-275.,-235.,-195.,-160.,-132.,-106.,-86.,-70.,-57.,-47.,-38.,-31.,-26.,-22.,-19.})if(!Landscape.Ready()||D>=-70.)Offsets.Add(D);
         const int32 Outer=Offsets.Num();
         for(int J=-36;J<=36;++J)Offsets.Add(J*.5);
         for(int J=Outer-1;J>=0;--J)Offsets.Add(-Offsets[J]);
+        if(Chunk==-1&&Landscape.Ready())Landscape.Build(this,Offsets);
         // Share seam positions and world-space normals between the five strips.
         const int32 Edges[]={0,Offsets.Find(-19.),Offsets.Find(-12.5),Offsets.Find(12.5),Offsets.Find(19.),Offsets.Num()-1};
         UMaterialInterface* Materials[]={SideSnow,Rough,Race,Rough,SideSnow};
         for(int32 Band=0;Band<5;++Band){
             FAlpinBatch Powder;
             const int32 Stride=Edges[Band+1]-Edges[Band]+1;
+            const bool EmitUV=(Piste && Band==2) || (UsePiste2027 && Band>=1 && Band<=3);
             Powder.P.Reserve(241*Stride);Powder.N.Reserve(241*Stride);
-            if(Piste && Band==2)Powder.UV.Reserve(241*Stride);
+            if(EmitUV)Powder.UV.Reserve(241*Stride);
             Powder.Tangents.Reserve(241*Stride);Powder.I.Reserve(240*(Stride-1)*6);
             for(int I=0;I<=240;++I){
                 const double X=Start+I*.5;
                 for(int32 J=0;J<Stride;++J){
-                    const double D=Offsets[Edges[Band]+J],Y=alpin::center(X)+D,H=Terrain(X,Y);
+                    const double D=Offsets[Edges[Band]+J],Y=alpin::center(X)+D;
+                    double H=Terrain(X,Y);
+                    // Subtle shoveled snow berm right beneath the red B-net skirt (|D|=16.5..18.6m, strictly outside skiable corridor!)
+                    if(UsePiste2027 && std::abs(D)>16.4 && std::abs(D)<18.8){
+                        const double T=1.-FMath::Clamp(std::abs(std::abs(D)-17.5)/1.1,0.,1.);
+                        H+=(0.13+0.04*std::sin(X*0.17+D))*T*T*(3.-2.*T);
+                    }
                     FVector Normal(Terrain(X-.2,Y)-Terrain(X+.2,Y),Terrain(X,Y-.2)-Terrain(X,Y+.2),.4);
                     if(std::abs(D)<17.){
-                        Normal.Y+=.016*std::sin(12.27*Y+.031*X);
-                        Normal.X+=.008*std::sin(6.7*X+Y);
+                        if(UsePiste2027){
+                            // Alias-free gentle macro slope undulations (2048px PBR maps provide crisp micro-detail!)
+                            Normal.Y+=.008*std::sin(.38*Y+.07*X)+.005*std::sin(.17*Y-.04*X);
+                            Normal.X+=.006*std::sin(.19*X+.12*Y);
+                        }else{
+                            Normal.Y+=.022*std::sin(12.27*Y+.031*X)+.012*std::sin(3.1*Y-.14*X);
+                            Normal.X+=.013*std::sin(6.7*X+Y)+.009*std::sin(1.45*X-.55*Y);
+                        }
                     }
                     Normal.Normalize();
-                    Powder.P.Add(Cm({X,Y,H}));Powder.N.Add(Normal);
-                    if(Piste && Band==2)Powder.UV.Emplace(X,D);
+                    if(Landscape.Ready()&&std::abs(D)==70.)Powder.P.Add(100.*Landscape.Seam(X,D>0.?1:-1));
+                    else Powder.P.Add(Cm({X,Y,H}));
+                    Powder.N.Add(Normal);
+                    if(EmitUV)Powder.UV.Emplace(X,D);
                     Powder.Tangents.Emplace(FVector::VectorPlaneProject(FVector::ForwardVector,Normal).GetSafeNormal(),false);
                     if(I<240&&J+1<Stride){
                         const int32 K=I*Stride+J;
@@ -244,24 +413,61 @@ void AAlpinRacer::BuildMountain(){
             Upload(Powder,FColor(224,238,249),Materials[Band]);
         }
         for(int Side:{-1,1}){
-            auto At=[Side](double X,double D,double H=0.){
+            auto At=[Side,&Terrain](double X,double D,double H=0.){
                 const double Y=alpin::center(X)+D*Side;
                 return Cm({X,Y,Terrain(X,Y)+H});
             };
             for(int J=0;J<120;++J){
                 const double X=Start+J;
-                Ice.Quad(At(X,12.4,.035),At(X+1,12.4,.035),At(X+1,12.61,.035),At(X,12.61,.035));
-                if(J%4==0){
-                    if(FencePostISM)FencePostXforms.Emplace(FRotator(0.,Side>0?0.:180.,0.),At(X,17.4,0.),FVector::OneVector);
-                    else Flags.Segment(At(X,17.4,-.17),At(X,17.4,1.35),3.7);
+                // Only emit legacy solid cyan plastic strips when 2027 airbrushed snow-dye shader is inactive!
+                if(!UsePiste2027)Ice.Quad(At(X,12.4,.035),At(X+1,12.4,.035),At(X+1,12.61,.035),At(X,12.61,.035));
+                // Follow the snow berm with the post collar and the bottom of the mesh.
+                auto Foot=[&](double Xp){
+                    return At(Xp,17.4,UsePiste2027 ? .12+.036*std::sin(Xp*.17+Side*17.4) : 0.);
+                };
+                if(J%4==0 || (J==119 && Chunk==ChunkEnd-1)){
+                    auto Post=[&](double Xp){
+                        const double Yaw=FMath::RadiansToDegrees(std::atan2(alpin::center(Xp+2.)-alpin::center(Xp-2.),4.));
+                        if(FencePostISM)FencePostXforms.Emplace(FRotator(0.,Yaw+(Side>0?0.:180.),0.),Foot(Xp),FVector::OneVector);
+                        else Flags.Segment(Foot(Xp)-FVector(0,0,17),Foot(Xp)+FVector(0,0,135),3.7);
+                    };
+                    Post(J==119?X+1.:X);
                 }
+                // Authentic low-profile cut FIS spruce twigs (Tannenzweige) angled into the snowpack outside the blue line!
+                if(BoughISM && (J%36==10)){
+                    const double BX=X+BoughRNG.FRandRange(-2.0f,2.0f);
+                    const double BD=9.80+BoughRNG.FRandRange(0.f,0.65f);
+                    const double BScale=BoughRNG.FRandRange(0.56f,0.74f);
+                    const FRotator BRot(BoughRNG.FRandRange(18.f,32.f),BoughRNG.FRandRange(0.f,360.f),BoughRNG.FRandRange(-12.f,12.f));
+                    BoughXforms.Emplace(BRot,At(BX,BD,-.06),FVector(BScale));
+                }
+                // One four-metre bay per pair of posts. The hem meets the upper hooks.
+                auto Hem=[&](int K){
+                    const double T=(K%4)*.25,Bow=4.*T*(1.-T);
+                    return Foot(Start+K)+FVector(0.,Side*(4.+7.*Bow),122.-9.*Bow);
+                };
+                const FVector A=Foot(X)+FVector(0.,Side*4.,-4.),B=Foot(X+1)+FVector(0.,Side*4.,-4.);
+                const FVector C=Hem(J+1),D=Hem(J);
+                const double U=(J%8)/8.;
                 if(Net){
-                    const double U=(J%8)/8.;
-                    Nets.Net(At(X,17.4,.035),At(X+1,17.4,.035),At(X+1,17.4,1.33),At(X,17.4,1.33),U,U+.125);
-                }else for(double H:{.24,.62,1.0})Nets.Quad(At(X,17.4,H),At(X+1,17.4,H),At(X+1,17.4,H+.086),At(X,17.4,H+.086));
+                    if(Side>0)Nets.Net(A,B,C,D,U,U+.125);
+                    else Nets.Net(B,A,D,C,U+.125,U);
+                }else for(double T:{.22,.52,.82})
+                    Nets.Quad(FMath::Lerp(A,D,T),FMath::Lerp(B,C,T),FMath::Lerp(B,C,T+.065),FMath::Lerp(A,D,T+.065));
+                Flags.Segment(D,C,1.55,4);
+                Flags.Segment(FMath::Lerp(A,D,.32),FMath::Lerp(B,C,.32),.95,4);
             }
-            for(int Tree=0;Tree<60;++Tree){
+            if(Saplings.Num())for(int J=0;J<19;++J){
+                const double X=Start+Fringes.FRandRange(0.f,120.f),D=Fringes.FRandRange(21.3f,45.f);
+                const double Cover=Landscape.Ready()?Landscape.Density(X,alpin::center(X)+Side*D):.5;
+                if(Fringes.FRand()>.8*Cover||X>alpin::Finish-35.||X<40.)continue;
+                const int32 Variant=Fringes.RandRange(0,Saplings.Num()-1);
+                const double Size=Fringes.FRandRange(.48f,1.52f);
+                YoungTrees[Variant].Emplace(FRotator(0,Fringes.FRandRange(0.f,360.f),0),At(X,D,-.16*Size),FVector(Size));
+            }
+            for(int Tree=0;Tree<(Landscape.Ready()?104:60);++Tree){
                 const double X=Start+RNG.FRandRange(0.f,120.f),D=RNG.FRandRange(20.f,83.f);
+                if(Landscape.Ready()&&Fringes.FRand()>=Landscape.Density(X,alpin::center(X)+D*Side))continue;
                 const FVector Base=At(X,D,-.6);
                 const double Size=RNG.FRandRange(.56f,1.33f);
                 if(Forest.Num()){
@@ -273,6 +479,7 @@ void AAlpinRacer::BuildMountain(){
                     // Fill the distant valley sides without adding physics objects.
                     if(Tree%2==0){
                         const double Far=Grove.FRandRange(87.f,224.f);
+                        if(Landscape.Ready()&&Fringes.FRand()>=Landscape.Density(X,alpin::center(X)+Far*Side))continue;
                         const FVector Distant=At(X,Far,-1.05);
                         Transforms[Species].Emplace(FRotator(0,Grove.FRandRange(0.f,360.f),0),Distant,FVector(Scale*1.14));
                     }
@@ -305,13 +512,18 @@ void AAlpinRacer::BuildMountain(){
                 const double RX=Start+RNG.FRandRange(0.f,120.f);
                 const double RD=RNG.FRandRange(19.f,62.f);
                 const double R=RNG.FRandRange(65.f,260.f);
+                if(Landscape.Ready()){
+                    const double RY=alpin::center(RX)+Side*RD;
+                    const double Steep=std::abs(Terrain(RX,RY+2.)-Terrain(RX,RY-2.))*.25;
+                    if(RX>alpin::Finish-35.||Fringes.FRand()>.15+.96*Steep||(Side>0&&std::abs(RD-37.5)<5.))continue;
+                }
                 if(RockISMs.Num()){
                     const double SafeD=FMath::Max(RD,19.0+R*0.012);
                     const double S=R*0.01;
                     const int32 Kind=RockRNG.RandRange(0,RockISMs.Num()-1);
                     const FVector Scale(S*RockRNG.FRandRange(.90f,1.25f),S*RockRNG.FRandRange(.90f,1.25f),S*RockRNG.FRandRange(.85f,1.35f));
                     const FRotator Rot(RockRNG.FRandRange(-7.f,7.f),RockRNG.FRandRange(0.f,360.f),RockRNG.FRandRange(-7.f,7.f));
-                    RockTransforms[Kind].Emplace(Rot,At(RX,SafeD,-0.32*S),Scale);
+                    RockTransforms[Kind].Emplace(Rot,At(RX,SafeD,Kind>=OldRocks?-.19*S:-.32*S),Scale);
                     continue;
                 }
                 const FVector B=At(RX,RD,-.7);
@@ -330,27 +542,54 @@ void AAlpinRacer::BuildMountain(){
         Upload(Fir,FColor(24,74,63));Upload(Caps,FColor(249,251,253));Upload(Rock,FColor(87,99,119),Stone);
         Upload(Flags,FColor(215,51,27));Upload(Nets,FColor(241,86,38),Net);
     }
+    int32 YoungCount=0,LargeCount=0,ScanCount=0;
+    for(int32 K=0;K<Saplings.Num();++K){
+        YoungCount+=YoungTrees[K].Num();
+        Saplings[K]->AddInstances(YoungTrees[K],false,true,false);
+    }
+    for(const auto& Group:Transforms)LargeCount+=Group.Num();
+    for(int32 K=OldRocks;K<RockISMs.Num();++K)ScanCount+=RockTransforms[K].Num();
+    UE_LOG(LogTemp,Display,TEXT("ALPINE_NATURE trees=%d saplings=%d scans=%d variants=%d"),LargeCount,YoungCount,ScanCount,Saplings.Num()+RockISMs.Num()-OldRocks);
     for(int32 K=0;K<Forest.Num();++K)Forest[K]->AddInstances(Transforms[K],false,true,false);
     for(int32 K=0;K<RockISMs.Num();++K)RockISMs[K]->AddInstances(RockTransforms[K],false,true,false);
+    GateWings.Reset();
     if(FencePostISM)FencePostISM->AddInstances(FencePostXforms,false,true,false);
 
     FAlpinBatch Red,Blue,White,Finish,Cable;
     for(int I=0;I<alpin::GateCount;++I){
         const auto G=alpin::gate(I);
+        // Keep both timing poles on the simulation plane, rotate only the wings.
+        const double Heading=std::atan2(alpin::center(G.x+6.)-alpin::center(G.x-6.),12.);
+        const double DX=-std::sin(Heading),DY=std::cos(Heading);
         if(GateRedISM && GateBlueISM){
             auto& Dest=I%2?GateBlueXforms:GateRedXforms;
             for(int Sign:{-1,1}){
                 const double GY=G.y+Sign*G.half;
-                // UE5 SM_RaceGate extends along -Y from inner turning pole at origin:
-                // Sign=-1 (left) -> Yaw 0 (-Y outward), Sign=+1 (right) -> Yaw 180 (+Y outward).
-                Dest.Emplace(FRotator(0.,Sign<0?0.:180.,0.),Cm({G.x,GY,alpin::height(G.x,GY)}),FVector::OneVector);
+                const double Z=Terrain(G.x,GY);
+                const double DZ=Terrain(G.x+Sign*1.48*DX,GY+Sign*1.48*DY)-Z;
+                const UStaticMesh* Mesh=(I%2?GateBlueISM:GateRedISM)->GetStaticMesh();
+                const double Axis=Mesh->GetBounds().Origin.Y<0.?-1.:1.;
+                const double Yaw=FMath::RadiansToDegrees(Heading)+(Sign==Axis?0.:180.);
+                const double Roll=-Axis*FMath::RadiansToDegrees(std::atan2(DZ,1.48));
+                Dest.Emplace(FRotator(0.,Yaw,Roll),Cm({G.x,GY,Z}),FVector(1.,std::hypot(1.48,DZ)/1.48,1.));
+                // Anchor-to-anchor vector in world centimetres, including the bank.
+                GateWings.Add(FGateWing{I%2?GateBlueISM:GateRedISM,Dest.Num()-1,Dest.Last(),
+                    FVector(Sign*148.*DX,Sign*148.*DY,DZ*100.)});
+                // Place fresh low-angled green FIS spruce twigs just outside each gate outer pole for optical contrast!
+                if(BoughISM){
+                    const double BX=G.x+Sign*1.65*DX,BY=GY+Sign*1.65*DY;
+                    if(std::abs(BY-alpin::center(BX))<16.2){
+                        const FRotator BRot(BoughRNG.FRandRange(16.f,28.f),BoughRNG.FRandRange(0.f,360.f),BoughRNG.FRandRange(-10.f,10.f));
+                        BoughXforms.Emplace(BRot,Cm({BX,BY,Terrain(BX,BY)-.06}),FVector(BoughRNG.FRandRange(0.68f,0.86f)));
+                    }
+                }
             }
             continue;
         }
         auto& Cloth=I%2?Blue:Red;
         for(int Sign:{-1,1}){
             const double Y=G.y+Sign*G.half;
-            auto Flag=[&](double D,double Z){return Cm({G.x+.12*std::sin(D*4),Y+Sign*D,alpin::height(G.x,Y)+Z});};
+            auto Flag=[&](double D,double Z){return Cm({G.x+Sign*D*DX+.12*std::sin(D*4),Y+Sign*D*DY,Terrain(G.x+Sign*D*DX,Y+Sign*D*DY)+Z});};
             Cloth.Segment(Flag(0,-.18),Flag(0,2.1),3.6);
             White.Segment(Flag(1.48,-.18),Flag(1.48,2.1),3.2);
             for(int J=0;J<6;++J){
@@ -360,8 +599,37 @@ void AAlpinRacer::BuildMountain(){
             }
         }
     }
-    if(GateRedISM)GateRedISM->AddInstances(GateRedXforms,false,true,false);
-    if(GateBlueISM)GateBlueISM->AddInstances(GateBlueXforms,false,true,false);
+    UploadGates(GateRedISM,GateBlueISM,GateRedXforms,GateBlueXforms);
+    if(BoughISM)BoughISM->AddInstances(BoughXforms,false,true,false);
+
+    // Authentic World Cup Sponsor Safety Skirts mounted cleanly INSIDE the orange B-net at Start & Finish!
+    if(UsePiste2027){
+        if(auto* BannerMat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/SC16World2027/Materials/M_Arch2027_Banner.M_Arch2027_Banner"),nullptr,LOAD_NoWarn)){
+            FAlpinBatch Banners;
+            struct FBannerZone{double XStart,XEnd,U0,U1;};
+            // Start uses "ALPIN RACING // WORLD CUP 2027" (no ZIEL); Finish uses full "... // ZIEL" top strip (V=[0.004..0.372])
+            const FBannerZone Zones[]={
+                {0.,60.,0.00,0.742},
+                {alpin::Finish-72.,alpin::Finish+6.,0.00,1.00}
+            };
+            for(const auto& ZRange:Zones){
+                for(int Side:{-1,1}){
+                    for(double BX=ZRange.XStart;BX<ZRange.XEnd;BX+=6.0){
+                        const double X0=BX,X1=FMath::Min(BX+6.0,ZRange.XEnd);
+                        // 28cm inside orange B-net (D=17.4m) so orange mesh rises cleanly behind & above with zero Z-fighting!
+                        const double Y0=alpin::center(X0)+17.12*Side,Y1=alpin::center(X1)+17.12*Side;
+                        const double Z0=Terrain(X0,Y0),Z1=Terrain(X1,Y1);
+                        const FVector P0B=Cm({X0,Y0,Z0+.03}),P1B=Cm({X1,Y1,Z1+.03});
+                        const FVector P1T=Cm({X1,Y1,Z1+1.04}),P0T=Cm({X0,Y0,Z0+1.04});
+                        // Face inward toward piste (proven front-face winding) AND keep text reading left-to-right on BOTH sides!
+                        if(Side>0)Banners.NetUV(P0B,P1B,P1T,P0T,ZRange.U1,ZRange.U0,0.372,0.004);
+                        else Banners.NetUV(P1B,P0B,P0T,P1T,ZRange.U1,ZRange.U0,0.372,0.004);
+                    }
+                }
+            }
+            Upload(Banners,FColor(18,32,58),BannerMat);
+        }
+    }
 
     const double F=alpin::Finish,Y=alpin::center(F),Z=alpin::height(F,Y);
     auto* FinishArchMesh=Winter?LoadObject<UStaticMesh>(nullptr,TEXT("/Game/SC16World2027/Course/SM_FinishArch_2027/SM_FinishArch_2027/StaticMeshes/SM_FinishArch_2027.SM_FinishArch_2027"),nullptr,LOAD_NoWarn):nullptr;
@@ -400,7 +668,7 @@ void AAlpinRacer::BuildMountain(){
     int32 CannonCount=0,TowerCount=0,GroomerCount=0;
     if(Winter){
         FRandomStream ResortRNG(202701);
-        auto SurfNormal=[](double PX,double PY){
+        auto SurfNormal=[&Terrain](double PX,double PY){
             FVector N(Terrain(PX-.4,PY)-Terrain(PX+.4,PY),Terrain(PX,PY-.4)-Terrain(PX,PY+.4),.8);
             return N.GetSafeNormal();
         };
@@ -429,6 +697,7 @@ void AAlpinRacer::BuildMountain(){
                 const double Yaw=FMath::RadiansToDegrees(std::atan2(TYNext-TYPrev,40.));
                 TowerXforms.Emplace(FRotator(0.,Yaw,0.),Cm({TX,TY,Terrain(TX,TY)-.25}),FVector::OneVector);
             }
+            if(Landscape.Ready())Landscape.Cabins(this,TowerXforms);
             TowerCount=TowerXforms.Num();
             TowerISM->AddInstances(TowerXforms,false,true,false);
             // String twin haul cables across the 8-wheel sheave grooves (local Y=+-322 cm, Z=1410 cm)
@@ -466,8 +735,8 @@ void AAlpinRacer::BuildMountain(){
             GroomerISM->AddInstances(GroomerXforms,false,true,false);
         }
     }
-    UE_LOG(LogTemp,Display,TEXT("ALPIN_WORLD2027 gates=%d/%d fence=%d rocks=%d arch=%d start=%d cannons=%d towers=%d groomers=%d"),
-        GateRedXforms.Num(),GateBlueXforms.Num(),FencePostXforms.Num(),RockISMs.Num(),
+    UE_LOG(LogTemp,Display,TEXT("ALPIN_WORLD2027 piste2027=%d boughs=%d gates=%d/%d fence=%d rocks=%d arch=%d start=%d cannons=%d towers=%d groomers=%d"),
+        int32(UsePiste2027),BoughXforms.Num(),GateRedXforms.Num(),GateBlueXforms.Num(),FencePostXforms.Num(),RockISMs.Num(),
         int32(FinishArchMesh!=nullptr),int32(StartHouseMesh!=nullptr),CannonCount,TowerCount,GroomerCount);
 
     Upload(Red,FColor(235,47,37));Upload(Blue,FColor(20,86,230));Upload(White,FColor::White);
@@ -476,9 +745,9 @@ void AAlpinRacer::BuildMountain(){
 }
 
 void AAlpinRacer::BuildRacers(){
-    Athlete=CreateRacerVisual(this,Motions);
-    auto* Equipment=LoadRaceSki();
-    auto* PoleMesh=LoadRacePole();
+    if(!RacingMode::SourceOnly())Athlete=CreateRacerVisual(this,Motions);
+    auto* Equipment=RacingMode::SourceOnly()?nullptr:LoadRaceSki();
+    auto* PoleMesh=RacingMode::Legacy()||RacingMode::SourceOnly()?nullptr:LoadRacePole();
     UE_LOG(LogTemp,Display,TEXT("ALPIN_SKIS mesh=%s slots=%d"),*GetNameSafe(Equipment),
         Equipment?Equipment->GetStaticMaterials().Num():0);
     if(PoleMesh)for(int32 Side=0;Side<2;++Side){
@@ -516,9 +785,16 @@ void AAlpinRacer::BuildRacers(){
         Part(Ball,Dark);Part(Ball,Suit);
         for(int Side=0;Side<2;++Side){
             Part(Box,Dark);Part(Box,Suit);Part(Box,Snow);Part(Ball,Suit);Part(Ball,Dark);Part(Ball,Snow);
-            Part(Ball,Suit);Part(Ball,Dark);Part(Ball,Dark);Part(Tube,Snow);Part(Ball,Dark);
+            Part(Ball,Suit);Part(Ball,Dark);Part(Ball,Dark);
+            Part(Tube,Snow);Part(Ball,Dark);
+            if(!I&&RacingMode::Legacy()){
+                LegacyPoleParts.Add(Body.Last(1));
+                LegacyPoleParts.Add(Body.Last());
+            }
         }
     }
+
+    if(RacingMode::Legacy()||RacingMode::SourceOnly())return;
 
     // Phase 1 Rider FX: Dynamic Carved Ski Tracks, Volumetric Snow Spray & Live Frost/Wind Material Instances
     auto MakeFXMesh=[this](const TCHAR* MatPath)->UProceduralMeshComponent* {
@@ -535,6 +811,20 @@ void AAlpinRacer::BuildRacers(){
     };
     SkiTracksMesh=MakeFXMesh(TEXT("/Game/SC16Equipment/FX/M_2027_SkiTrack.M_2027_SkiTrack"));
     SnowSprayMesh=MakeFXMesh(TEXT("/Game/SC16Equipment/FX/M_2027_SnowSpray.M_2027_SnowSpray"));
+    WindMPC=LoadObject<UMaterialParameterCollection>(nullptr,TEXT("/Game/SC16World2027/MPC_AlpinWind.MPC_AlpinWind"),nullptr,LOAD_NoWarn);
+    if(SkiTracksMesh)SkiTracksMesh->SetTranslucentSortPriority(0);
+    if(SnowSprayMesh)SnowSprayMesh->SetTranslucentSortPriority(5);
+
+    // Phase 4 Subtle Cool Alpine Rider Rim-Accent Light (makes carbon helmet, telemetry pod & suit pop off bright snow)
+    RiderRimLight=NewObject<UPointLightComponent>(this);
+    RiderRimLight->SetMobility(EComponentMobility::Movable);
+    RiderRimLight->SetIntensityUnits(ELightUnits::Candelas);
+    RiderRimLight->SetIntensity(2.4f);
+    RiderRimLight->SetAttenuationRadius(460.f);
+    RiderRimLight->SetLightColor(FLinearColor(0.76f,0.90f,1.0f));
+    RiderRimLight->SetCastShadows(false);
+    RiderRimLight->SetupAttachment(GetRootComponent());
+    RiderRimLight->RegisterComponent();
 
     FrostMats.Reset();
     WindMats.Reset();
@@ -568,8 +858,8 @@ void AAlpinRacer::BuildRacers(){
             }
         }
     }
-    UE_LOG(LogTemp,Display,TEXT("ALPIN_RIDER_FX tracks=%d spray=%d frost_mats=%d wind_mats=%d"),
-        int32(SkiTracksMesh!=nullptr),int32(SnowSprayMesh!=nullptr),FrostMats.Num(),WindMats.Num());
+    UE_LOG(LogTemp,Display,TEXT("ALPIN_RIDER_FX tracks=%d spray=%d frost_mats=%d wind_mats=%d wind_mpc=%d"),
+        int32(SkiTracksMesh!=nullptr),int32(SnowSprayMesh!=nullptr),FrostMats.Num(),WindMats.Num(),int32(WindMPC!=nullptr));
 }
 
 void AAlpinRacer::PlaceRacer(int32 Index,const alpin::State* Snapshot){
@@ -637,7 +927,20 @@ void AAlpinRacer::PlaceRacer(int32 Index,const alpin::State* Snapshot){
         if(HasGrips){
             Grip=V{Grips[I].X*.01,Grips[I].Y*.01,Grips[I].Z*.01};
             const V Back=(Pose.tails[I]-Foot).norm();
-            Pole=Grip+Back*1.14+Pose.right*(Sign*.25)-Up*.25;
+            // Phase 2 Aero World Cup Pole Tuck: tuck shafts tightly & horizontally along ribs/hips
+            // when in race tuck (S.tuck -> 1), flare cleanly for balance when carving upright.
+            const double TuckRaw=alpin::clamp(S.tuck,0.,1.);
+            const double TuckSmooth=TuckRaw*TuckRaw*(3.-2.*TuckRaw);
+            double LatFlare=FMath::Lerp(.24,.085,TuckSmooth);
+            double VertDrop=FMath::Lerp(-.24,.035,TuckSmooth);
+            double PoleLen=FMath::Lerp(1.14,1.18,TuckSmooth);
+            if(!S.grounded){
+                LatFlare=FMath::Lerp(LatFlare,.13,.65);
+                VertDrop=FMath::Lerp(VertDrop,-.06,.65);
+            }
+            const double Chatter=S.grounded&&S.measuredSpeed()>18.
+                ?0.011*alpin::clamp((S.measuredSpeed()-18.)/22.,0.,1.)*std::sin(S.x*6.3+I*2.1):0.;
+            Pole=Grip+Back*PoleLen+Pose.right*(Sign*LatFlare)+Up*(VertDrop+Chatter);
             Pole.z=std::max(Pole.z,alpin::height(Pole.x,Pole.y)+.055);
         }
         if(WithPoles){
@@ -646,11 +949,370 @@ void AAlpinRacer::PlaceRacer(int32 Index,const alpin::State* Snapshot){
             const bool ShowPole=HasGrips && PLen>10.;
             RacePoles[I]->SetVisibility(ShowPole);
             if(ShowPole){
-                RacePoles[I]->SetWorldLocationAndRotation(GPos,FRotationMatrix::MakeFromZY(PAxis,Cm(Pose.right)*Sign).ToQuat());
+                const double TuckSmooth=alpin::clamp(S.tuck,0.,1.);
+                const FVector PoleRef=FMath::Lerp(Cm(Pose.right)*Sign,FVector(0.,0.,1.),TuckSmooth*0.42).GetSafeNormal();
+                RacePoles[I]->SetWorldLocationAndRotation(GPos,FRotationMatrix::MakeFromZY(PAxis,PoleRef).ToQuat());
                 RacePoles[I]->SetWorldScale3D(FVector(1.,1.,PLen*.01));
             }
         }
         Link(Grip,Pole,.014,.014);
         Link(Pole+Forward*.064,Pole+Forward*.093,.094,.094);
+    }
+}
+
+void AAlpinRacer::UpdateRiderFX(const alpin::State& S,const std::vector<alpin::State>* History,int32 HistoryIndex){
+    if(CourseSurface&&SurfaceWeather!=S.weather){
+        SurfaceWeather=S.weather;
+        ModernCourse::Snow::Adjust(CourseSurface,SurfaceWeather);
+    }
+    // Phase 4 Rider Follow Rim-Light positioned slightly ahead & above racer for crisp silhouette specular rim
+    if(RiderRimLight){
+        const FVector FwdDir(std::cos(S.yaw),std::sin(S.yaw),0.);
+        const FVector RimPos=Cm({S.x,S.y,S.z})+FwdDir*175.+FVector(0.,0.,210.);
+        RiderRimLight->SetWorldLocation(RimPos);
+    }
+
+    // Reconstruct contact from 100 Hz poses. Seeks, pauses and skipped renders
+    // use the same impulse, and the timing plane stays independent of the mesh.
+    if(History && HistoryIndex>=0 && HistoryIndex<int32(History->size())){
+        for(auto& Wing:GateWings){
+            auto* Component=Wing.Mesh.Get();
+            if(!Component)continue;
+            // Sweep body points against each upright separately, including the
+            // outside pole. Sample the whole contact interval at simulation rate.
+            for(int32 Pole=0;Pole<2;++Pole){
+                const FVector Base=Wing.Rest.GetTranslation()+(Pole?Wing.Span:FVector::ZeroVector);
+                double Angle=0.;
+                if(std::abs(Base.X-S.x*100.)<4200. && std::abs(Base.Y-S.y*100.)<(alpin::Original?4200.:1800.)){
+                    const FVector Shaft=Wing.Rest.GetRotation().GetUpVector()*210.;
+                    for(int32 K=FMath::Max(1,HistoryIndex-75);K<=HistoryIndex;++K){
+                        const auto& R=(*History)[K];
+                        const auto& Prev=(*History)[K-1];
+                        if(std::abs(Base.X-R.x*100.)>180. || std::abs(Base.Y-R.y*100.)>170.
+                            || std::abs(R.x-Prev.x)>1.5 || std::abs(R.y-Prev.y)>1.5)continue;
+                        const auto A=alpin::pose(Prev),B=alpin::pose(R);
+                        auto Touch=[&](alpin::V From,alpin::V To,double Radius){
+                            FVector Body,Post;
+                            FMath::SegmentDistToSegmentSafe(Cm(From),Cm(To),Base,Base+Shaft,Body,Post);
+                            return FVector::DistSquared(Body,Post)<=FMath::Square(Radius+1.6);
+                        };
+                        bool Hit=Touch(A.hip,B.hip,19.) || Touch(A.head,B.head,15.) || Touch(A.shoulders,B.shoulders,18.);
+                        for(int32 J=0;J<2 && !Hit;++J){
+                            const double Side=J? .19:-.19;
+                            Hit=Touch(A.shoulders+A.right*Side,B.shoulders+B.right*Side,10.)
+                                || Touch(A.elbows[J],B.elbows[J],9.) || Touch(A.hands[J],B.hands[J],8.)
+                                || Touch(A.knees[J],B.knees[J],10.) || Touch(A.feet[J],B.feet[J],8.);
+                        }
+                        if(!Hit)continue;
+                        const double Age=(HistoryIndex-K+.5)/double(alpin::Hz);
+                        Angle=.86*FMath::Clamp(R.measuredSpeed()/36.,0.,1.)*std::exp(-8.*Age)*std::sin(26.*Age);
+                        if(alpin::Original){
+                            // The gate shader normalises the hinge axis toward +X.
+                            // SC16 can run in either direction across the valley.
+                            FVector Bend=FVector::CrossProduct(Wing.Span,Shaft);
+                            if(Bend.X<0.)Bend=-Bend;
+                            if(Bend.X*(R.x-Prev.x)+Bend.Y*(R.y-Prev.y)<0.)Angle=-Angle;
+                        }
+                        break;
+                    }
+                }
+                const bool Moving=std::abs(Angle)>.0005;
+                if(Moving || Wing.Moving[Pole]){
+                    Component->SetCustomDataValue(Wing.Index,9+Pole,Moving?float(Angle):0.f,true);
+                    if(CaptureRun && Moving!=Wing.Moving[Pole])
+                        UE_LOG(LogTemp,Display,TEXT("GATE_FLEX frame=%d pole=%d active=%d"),HistoryIndex,Pole,int32(Moving));
+                    Wing.Moving[Pole]=Moving;
+                }
+            }
+        }
+    }
+
+    // Drive GPU Flag Wind & Racer Slipstream Wake + Alpine Forest Sway via MPC_AlpinWind
+    if(WindMPC && GetWorld()){
+        if(auto* Inst=GetWorld()->GetParameterCollectionInstance(WindMPC)){
+            Inst->SetVectorParameterValue(TEXT("RacerPosSpeed"),
+                FLinearColor(float(S.x*100.),float(S.y*100.),float(S.z*100.),(CaptureRun && FParse::Param(FCommandLine::Get(),TEXT("NoGateWake")))?0.f:float(S.measuredSpeed())));
+            Inst->SetVectorParameterValue(TEXT("RacerForward"),
+                FLinearColor(float(std::cos(S.yaw)),float(std::sin(S.yaw)),0.f,float(S.tick)/float(alpin::Hz)));
+            const float WeatherWind=(S.weather==2)?1.40f:(S.weather==1||S.weather==3)?1.18f:1.0f;
+            Inst->SetScalarParameterValue(TEXT("WindStrength"),WeatherWind);
+        }
+    }
+
+    // 1. Dynamic Snow/Frost Accumulation on Boots, Lower Suit & Skis
+    const float BootZ=RaceSkis.Num()>=2
+        ?0.5f*float(RaceSkis[0]->GetComponentLocation().Z+RaceSkis[1]->GetComponentLocation().Z)
+        :float(S.z*100.);
+    const float RunFrost=FMath::Clamp(float(S.x/1100.),0.f,.42f);
+    const float ActiveFrost=.22f*FMath::Clamp(float(std::abs(S.steer)+S.brake),0.f,1.f)
+        +.20f*FMath::Clamp(float(S.impact*2.5),0.f,1.f);
+    const float SnowAcc=FMath::Clamp(RunFrost+ActiveFrost,0.f,.68f);
+    for(auto& MID:FrostMats){
+        if(!MID)continue;
+        const bool IsSuit=MID->Parent && MID->Parent->GetName().Contains(TEXT("Suit"));
+        MID->SetScalarParameterValue(TEXT("SnowAccumulation"),IsSuit?SnowAcc*0.62f:SnowAcc);
+        MID->SetScalarParameterValue(TEXT("BootWorldZ"),BootZ);
+    }
+    const float WindSpeedKmh=float(S.measuredSpeed()*3.6);
+    const float WindFac=FMath::Clamp((WindSpeedKmh-52.f)/88.f,0.f,1.f);
+    for(auto& MID:WindMats){
+        if(!MID)continue;
+        const bool IsBib=MID->Parent && MID->Parent->GetName().Contains(TEXT("Bib"));
+        MID->SetScalarParameterValue(TEXT("BootWorldZ"),BootZ);
+        MID->SetScalarParameterValue(TEXT("WindFlutter"),WindFac*(IsBib?0.36f:0.15f));
+    }
+
+    auto GetSample=[&](int32 BackTicks,alpin::State& Out)->bool {
+        if(!History || History->empty() || HistoryIndex<0)return false;
+        const int32 Idx=HistoryIndex-BackTicks;
+        if(Idx<0 || Idx>=int32(History->size()))return false;
+        Out=(*History)[Idx];
+        return true;
+    };
+
+    // 2. Carved Twin Ski Tracks (Deterministic ribbon strips behind both skis, breaking cleanly in air)
+    if(SkiTracksMesh){
+        TArray<FVector> Verts,Norms;
+        TArray<int32> Tris;
+        TArray<FVector2D> UVs;
+        TArray<FLinearColor> Colors;
+        TArray<FProcMeshTangent> Tangs;
+        Verts.Reserve(360);Norms.Reserve(360);Tris.Reserve(1024);UVs.Reserve(360);Colors.Reserve(360);
+
+        constexpr int32 MaxBack=180,Stride=2;
+        for(int32 Side=0;Side<2;++Side){
+            bool PrevValid=false;
+            FVector PrevPos;
+            double DistV=0.;
+            int32 PrevIdxL=0,PrevIdxR=0;
+            for(int32 Back=0;Back<=MaxBack;Back+=Stride){
+                alpin::State H;
+                if(!GetSample(Back,H) || !H.grounded){PrevValid=false;continue;}
+                const auto HP=alpin::pose(H);
+                const V Foot=HP.feet[Side];
+                const double GroundZ=alpin::height(Foot.x,Foot.y)+.032;
+                const FVector Pos=Cm({Foot.x,Foot.y,GroundZ});
+                if(PrevValid){
+                    const double StepCm=FVector::Dist(PrevPos,Pos);
+                    if(StepCm>450. || StepCm<2.){PrevValid=false;continue;}
+                    DistV+=StepCm*.01;
+                }
+                const double Edge=FMath::Clamp(std::abs(H.steer)*1.15+H.brake*1.25,0.,1.);
+                const double HalfW=10.5+9.5*Edge; // 21 cm glide -> 40 cm hard carved twin trench + berm
+                const FVector Right=FVector(-std::sin(H.yaw),std::cos(H.yaw),0.).GetSafeNormal();
+                const FVector PL=Pos-Right*HalfW;
+                const FVector PR=Pos+Right*HalfW;
+                const FVector N(
+                    alpin::height(Foot.x-.2,Foot.y)-alpin::height(Foot.x+.2,Foot.y),
+                    alpin::height(Foot.x,Foot.y-.2)-alpin::height(Foot.x,Foot.y+.2),.4);
+                const FVector SN=N.GetSafeNormal();
+                const float AgeT=float(Back)/float(MaxBack);
+                const float FadeIn=FMath::Clamp(float(Back)/3.f,0.45f,1.f);
+                const float FadeOut=FMath::Pow(1.f-AgeT,1.25f);
+                const float Alpha=FadeIn*FadeOut*(0.56f+0.38f*float(Edge));
+                // Deepen icy-blue sheared snow trench contrast slightly so tracks read crisply on bright sunlit snow
+                const FLinearColor Col(0.84f,0.90f,0.98f,Alpha);
+
+                const int32 CurL=Verts.Num();
+                Verts.Add(PL);Verts.Add(PR);
+                Norms.Add(SN);Norms.Add(SN);
+                UVs.Emplace(0.f,float(DistV*.45));
+                UVs.Emplace(1.f,float(DistV*.45));
+                Colors.Add(Col);Colors.Add(Col);
+
+                if(PrevValid){
+                    // Cur is BEHIND Prev (walking backwards in time), so Cur -> Prev is +Forward:
+                    // Match Mountain.cpp line 201 upward-facing (+Z) winding: (CurL, CurR, PrevL), (CurR, PrevR, PrevL)
+                    Tris.Append({CurL,CurL+1,PrevIdxL,CurL+1,PrevIdxR,PrevIdxL});
+                }
+                PrevIdxL=CurL;PrevIdxR=CurL+1;
+                PrevPos=Pos;PrevValid=true;
+            }
+        }
+        if(Tris.Num()>0){
+            SkiTracksMesh->CreateMeshSection_LinearColor(0,Verts,Tris,Norms,UVs,Colors,Tangs,false);
+            SkiTracksMesh->SetVisibility(true);
+        }else{
+            SkiTracksMesh->ClearAllMeshSections();
+            SkiTracksMesh->SetVisibility(false);
+        }
+    }
+
+    // 3. Physics-Driven Volumetric Carving Snow Spray, Ice Flecks & Jump Landing Burst
+    if(SnowSprayMesh && Camera){
+        TArray<FVector> Verts,Norms;
+        TArray<int32> Tris;
+        TArray<FVector2D> UVs;
+        TArray<FLinearColor> Colors;
+        TArray<FProcMeshTangent> Tangs;
+        Verts.Reserve(1400);Norms.Reserve(1400);Tris.Reserve(2100);UVs.Reserve(1400);Colors.Reserve(1400);
+
+        const FVector CamLoc=Camera->GetComponentLocation();
+        const FQuat CamQ=Camera->GetComponentQuat();
+        const FVector CamFwd=CamQ.GetForwardVector();
+        const FVector CamRight=CamQ.GetRightVector();
+        const FVector CamUp=CamQ.GetUpVector();
+        const FVector PuffNorm=(FVector(0.,0.,.55)-CamFwd*.84).GetSafeNormal();
+
+        auto Hash01=[](uint32 Seed)->double {
+            Seed^=Seed>>16;Seed*=0x7feb352du;Seed^=Seed>>15;Seed*=0x846ca68bu;Seed^=Seed>>16;
+            return double(Seed&0xFFFFu)/65535.;
+        };
+        auto AddPuff=[&](const FVector& CenterCm,double RadiusCm,double SpinRad,const FLinearColor& TopTint,const FLinearColor& BotTint){
+            if(FVector::DistSquared(CenterCm,CamLoc)<135.*135.)return; // Keep camera lens unobstructed
+            const double C=std::cos(SpinRad),Sn=std::sin(SpinRad);
+            const FVector R=(CamRight*C+CamUp*Sn)*RadiusCm;
+            const FVector U=(-CamRight*Sn+CamUp*C)*RadiusCm;
+            const int32 Base=Verts.Num();
+            Verts.Add(CenterCm-R-U); // bottom-left
+            Verts.Add(CenterCm+R-U); // bottom-right
+            Verts.Add(CenterCm+R+U); // top-right
+            Verts.Add(CenterCm-R+U); // top-left
+            for(int32 K=0;K<4;++K)Norms.Add(PuffNorm);
+            // Volumetric sunlit crest + cool glacier-shadow underside so spray pops dramatically over bright snow!
+            Colors.Add(BotTint);Colors.Add(BotTint);Colors.Add(TopTint);Colors.Add(TopTint);
+            UVs.Emplace(0.f,1.f);UVs.Emplace(1.f,1.f);UVs.Emplace(1.f,0.f);UVs.Emplace(0.f,0.f);
+            Tris.Append({Base,Base+1,Base+2,Base,Base+2,Base+3});
+        };
+
+        // Dense high-speed plume window: at 130-145 km/h (36-40 m/s), 0..24 ticks covers the entire visible 9m zone behind the skis!
+        constexpr int32 SprayWindow=28;
+        for(int32 Back=0;Back<=SprayWindow;++Back){
+            alpin::State H;
+            if(!GetSample(Back,H) || !H.grounded)continue;
+            const double Speed=H.measuredSpeed();
+            const double SpeedFac=alpin::clamp((Speed-4.5)/16.,0.,1.);
+            const double Carve=std::abs(H.steer)*1.35+H.brake*1.65;
+            const double EdgeLoad=alpin::clamp(Carve*SpeedFac,0.,1.45);
+            const double GlideMist=SpeedFac*.22;
+            const double Intensity=FMath::Max(EdgeLoad,GlideMist);
+            if(Intensity<0.06)continue;
+
+            const double Age=double(Back)/double(alpin::Hz);
+            const double MaxLife=double(SprayWindow)/double(alpin::Hz);
+            const double LifeFrac=Age/MaxLife;
+            if(LifeFrac>=1.0)continue;
+            const double TDrag=Age/(1.+1.8*Age);
+
+            const auto HP=alpin::pose(H);
+            const FVector Fwd(std::cos(H.yaw),std::sin(H.yaw),0.);
+            const FVector Right(-std::sin(H.yaw),std::cos(H.yaw),0.);
+            const double OutSign=H.steer>=0.?-1.:1.; // Spray erupts outward opposite the turn center
+
+            const int32 PlumeLayers=(EdgeLoad>0.22 && Back<=18)?2:1;
+            for(int32 Side=0;Side<2;++Side){
+                for(int32 L=0;L<PlumeLayers;++L){
+                    const uint32 Seed=uint32(H.tick*193+Side*977+L*491+17);
+                    const double R1=Hash01(Seed),R2=Hash01(Seed+1),R3=Hash01(Seed+2),R4=Hash01(Seed+3);
+                    const double ThrowDir=(H.brake>.18 && std::abs(H.steer)<.18)?(Side?1.:-1.):OutSign;
+                    const V FootV=HP.feet[Side];
+                    const V TailV=HP.tails[Side];
+                    const double AlongT=0.15+0.80*R1;
+                    const V EmitV={
+                        FMath::Lerp(FootV.x,TailV.x,AlongT),
+                        FMath::Lerp(FootV.y,TailV.y,AlongT),
+                        alpin::height(FootV.x,FootV.y)+0.05
+                    };
+                    const FVector Origin=Cm(EmitV)+Right*(ThrowDir*(5.+12.*R2));
+                    const double LayerSpread=L==0?1.0:1.45;
+                    const double LatSpd=(210.+680.*EdgeLoad)*(0.68+0.64*R2)*LayerSpread;
+                    const double UpSpd=(130.+410.*EdgeLoad)*(0.65+0.68*R3)*LayerSpread;
+                    const double BackSpd=(45.+7.*Speed)*(0.6+0.6*R1);
+                    const FVector Vel=Right*(ThrowDir*LatSpd)+FVector(0.,0.,UpSpd)-Fwd*BackSpd;
+
+                    FVector Pos=Origin+Vel*TDrag-FVector(0.,0.,310.*Age*Age);
+                    const double RadCm=(16.+64.*std::pow(LifeFrac,0.68))*(0.55+0.78*Intensity)*(0.78+0.46*R4)*(L==0?1.0:0.78);
+                    const double MinZ=100.*alpin::height(Pos.X*.01,Pos.Y*.01)+RadCm*0.30;
+                    if(Pos.Z<MinZ)Pos.Z=MinZ;
+
+                    const float FadeIn=FMath::Clamp(float(Age/0.020),0.38f,1.f);
+                    const float FadeOut=FMath::Pow(1.f-float(LifeFrac),1.25f);
+                    const float Alpha=FadeIn*FadeOut*FMath::Clamp(0.26f+0.62f*float(Intensity),0.f,0.88f)*(L==0?1.f:0.72f);
+                    const FLinearColor TopCol(0.98f,1.0f,1.0f,Alpha);
+                    const FLinearColor BotCol(0.62f,0.75f,0.90f,Alpha*0.95f);
+                    AddPuff(Pos,RadCm,R4*6.28318+Age*2.2*(Side?1.:-1.),TopCol,BotCol);
+                }
+
+                // Crisp high-arcing ice-crystal spray flecks off the carved outside edge
+                if(EdgeLoad>0.25 && (Back%2==0)){
+                    const uint32 ISeed=uint32(H.tick*313+Side*541+99);
+                    const double I1=Hash01(ISeed),I2=Hash01(ISeed+1),I3=Hash01(ISeed+2);
+                    const V FootV=HP.feet[Side];
+                    const FVector Origin=Cm({FootV.x,FootV.y,alpin::height(FootV.x,FootV.y)+0.06});
+                    const double ThrowDir=(H.brake>.18 && std::abs(H.steer)<.18)?(Side?1.:-1.):OutSign;
+                    const FVector IceVel=Right*(ThrowDir*(420.+820.*EdgeLoad)*(0.7+0.6*I1))
+                        +FVector(0.,0.,(260.+520.*EdgeLoad)*(0.7+0.6*I2))-Fwd*(40.+5.*Speed);
+                    FVector IcePos=Origin+IceVel*TDrag-FVector(0.,0.,540.*Age*Age);
+                    const double IceRad=(6.+12.*I3)*(0.7+0.5*EdgeLoad);
+                    if(IcePos.Z>100.*alpin::height(IcePos.X*.01,IcePos.Y*.01)+5.){
+                        const float IAlpha=FMath::Pow(1.f-float(LifeFrac),1.1f)*0.78f;
+                        AddPuff(IcePos,IceRad,I1*6.28318,FLinearColor(1.f,1.f,1.f,IAlpha),FLinearColor(0.72f,0.84f,0.96f,IAlpha));
+                    }
+                }
+            }
+
+            // Touchdown landing powder burst on ground-impact transitions
+            alpin::State HPrev;
+            if(GetSample(Back+1,HPrev) && !HPrev.grounded){
+                const double BurstLife=Age/MaxLife;
+                if(BurstLife<1.0){
+                    const double ImpactAmp=alpin::clamp(H.impact*1.8+0.55,0.55,1.4);
+                    const FVector LandOrigin=Cm({H.x,H.y,alpin::height(H.x,H.y)+0.08});
+                    for(int32 B=0;B<16;++B){
+                        const double Ang=B*(2.*alpin::Pi/16.)+Hash01(uint32(H.tick+B*37))*0.35;
+                        const double Spd=(240.+340.*Hash01(uint32(H.tick+B*73)))*ImpactAmp;
+                        const double UpB=(110.+190.*Hash01(uint32(H.tick+B*113)))*ImpactAmp;
+                        const double TB=Age/(1.+1.8*Age);
+                        FVector BP=LandOrigin+FVector(std::cos(Ang)*Spd*TB,std::sin(Ang)*Spd*TB,UpB*TB-280.*Age*Age);
+                        const double BRad=(24.+74.*std::pow(BurstLife,0.65))*ImpactAmp;
+                        const double BMinZ=100.*alpin::height(BP.X*.01,BP.Y*.01)+BRad*0.32;
+                        if(BP.Z<BMinZ)BP.Z=BMinZ;
+                        const float BAlpha=FMath::Pow(1.f-float(BurstLife),1.2f)*0.78f;
+                        AddPuff(BP,BRad,Ang,FLinearColor(0.99f,1.0f,1.0f,BAlpha),FLinearColor(0.64f,0.77f,0.91f,BAlpha));
+                    }
+                }
+            }
+        }
+
+        // Phase 4 Peripheral High-Speed Wind & Snow-Crystal Streaks (> 95 km/h, outer frame only!)
+        static const bool MacroSkiCam=FParse::Param(FCommandLine::Get(),TEXT("AlpinSkiCam"));
+        const double CurKmh=S.measuredSpeed()*3.6;
+        if(!MacroSkiCam && CurKmh>95.){
+            const double WindStr=alpin::clamp((CurKmh-95.)/50.,0.,1.);
+            const FVector TravelDir(std::cos(S.yaw),std::sin(S.yaw),-.22);
+            const FVector StreakAxis=TravelDir.GetSafeNormal();
+            constexpr int32 NumStreaks=22;
+            for(int32 W=0;W<NumStreaks;++W){
+                const double Phase=std::fmod(S.x*0.17+W*0.373,1.0);
+                const double DepthCm=260.+Phase*920.;
+                const double Ang=W*(2.*alpin::Pi/NumStreaks)+Hash01(uint32(W*97+13))*0.28;
+                // Keep inner 65% of screen completely clean around the athlete!
+                const double RingR=215.+210.*Hash01(uint32(W*211+5));
+                const FVector Center=CamLoc+CamFwd*DepthCm+CamRight*(std::cos(Ang)*RingR*1.45)+CamUp*(std::sin(Ang)*RingR*0.78);
+                if(Center.Z<100.*alpin::height(Center.X*.01,Center.Y*.01)+35.)continue;
+                const double HalfLen=(26.+44.*WindStr)*(0.75+0.5*Hash01(uint32(W*59+3)));
+                const double HalfThick=1.35+0.8*WindStr;
+                const FVector SideVec=FVector::CrossProduct(StreakAxis,CamFwd).GetSafeNormal();
+                if(SideVec.IsNearlyZero())continue;
+                const float SAlpha=float(WindStr*(0.14+0.16*std::sin(Phase*alpin::Pi)));
+                const FLinearColor SCol(0.92f,0.97f,1.0f,SAlpha);
+                const int32 Base=Verts.Num();
+                Verts.Add(Center-StreakAxis*HalfLen-SideVec*HalfThick);
+                Verts.Add(Center-StreakAxis*HalfLen+SideVec*HalfThick);
+                Verts.Add(Center+StreakAxis*HalfLen+SideVec*HalfThick);
+                Verts.Add(Center+StreakAxis*HalfLen-SideVec*HalfThick);
+                for(int32 K=0;K<4;++K){Norms.Add(PuffNorm);Colors.Add(SCol);}
+                UVs.Emplace(0.f,0.5f);UVs.Emplace(1.f,0.5f);UVs.Emplace(1.f,0.5f);UVs.Emplace(0.f,0.5f);
+                Tris.Append({Base,Base+1,Base+2,Base,Base+2,Base+3});
+            }
+        }
+
+        if(Tris.Num()>0){
+            SnowSprayMesh->CreateMeshSection_LinearColor(0,Verts,Tris,Norms,UVs,Colors,Tangs,false);
+            SnowSprayMesh->SetVisibility(true);
+        }else{
+            SnowSprayMesh->ClearAllMeshSections();
+            SnowSprayMesh->SetVisibility(false);
+        }
     }
 }

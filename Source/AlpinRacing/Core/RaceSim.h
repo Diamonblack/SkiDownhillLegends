@@ -6,23 +6,33 @@
 #include <vector>
 #include <bit>
 #include "PisteData.h"
-#include "SkiPhysics.h"
+#include "ModernSki.h"
+#include "SkiSurface.h"
+#include "SC16Track.h"
 
 // Sonnenjoch. Distances are metres, Z is up and +X is down the valley.
 // Only the renderer translates metres to Unreal centimetres.
 namespace alpin {
 constexpr int Hz = sc::Rate, MaxSteps = 660 * Hz, MaxTape = MaxSteps*17+14;
-constexpr double Dt = 1.0/Hz, Edge = 17.0, Penalty = 2.0;
+constexpr double Dt = 1.0/Hz, Edge = 17.0;
 // One course per standalone game. The Cup server only ever uses Sonnenjoch.
 inline const Layout* Practice = nullptr;
 inline double Finish = 1440.0;
 inline int GateCount = 20;
-inline void selectLayout(const Layout* layout){
+// Only the matching SC16 mesh and maps share world coordinates.
+inline const CourseMaps* Maps=nullptr;
+inline void selectLayout(const Layout* layout,const CourseMaps* maps=nullptr){
+    Original=nullptr;
+    Maps=maps;
     Practice=layout;
     Finish=layout?layout->xmax:1440.;
     GateCount=layout?layout->gates:20;
 }
-constexpr const char* Course = "sonnenjoch-sc4";
+inline void selectOriginal(const tracks::Track& track){
+    selectLayout(&track.layout,&track.maps);
+    Original=&track;
+}
+constexpr const char* Course = "sonnenjoch-sc6";
 constexpr double Pi = 3.141592653589793;
 inline double clamp(double x,double lo,double hi){return std::clamp(x,lo,hi);}
 inline double sq(double x){return x*x;}
@@ -38,11 +48,15 @@ template<bool Slope=false> inline double profileAt(double x,double Knot::*field)
     return b+.5*t*((c-a)+t*((2*a-5*b+4*c-d)+t*(3*(b-c)+d-a)));
 }
 inline double center(double x) {
+    // Original curves can turn back on themselves. In this branch only
+    // a spline distance can identify the centre, never a world X.
+    if(Original)return Original->pointAt(float(x)).x;
     if(Practice)return profileAt(x,&Knot::y);
     return 13*std::sin(x*.018) - 6*std::sin(x*.039) + 10*std::sin(x*.009);
 }
 inline double ridge(double x,double m,double w){return std::exp(-sq((x-m)/w));}
 inline double height(double x,double y){
+    if(Original)return Original->piste.ground({float(y),0,float(x)},5000.f).height;
     const double d=y-center(x), bank=.041*std::sin(x*.019);
     const double berm=std::max(0.,std::abs(d)-13.0);
     if(Practice)return profileAt(x,&Knot::z)+d*bank+.025*berm*berm/(1+.075*berm);
@@ -53,6 +67,11 @@ inline double height(double x,double y){
 }
 struct Gate { double x,y,half; };
 inline Gate gate(int i) {
+    if(Original){
+        const auto& g=Original->flags[i];
+        const auto mid=(g.left+g.right)*.5f;
+        return {mid.z,mid.x,(g.right-g.left).length()*.5};
+    }
     if(Practice){
         const auto& g=Practice->flags[i];
         return {g.x,center(g.x)+g.offset,g.half};
@@ -69,6 +88,7 @@ inline sc::Control keyboard(unsigned k){
 // The project's courses use a continuous height field instead of a Unity mesh.
 // Derive the normal at each probe from that same surface, in SC axis order.
 inline sc::Ground snow(sc::Vec point){
+    if(Original)return Original->piste.ground(point);
     const double x=point.z,y=point.x,d=y-center(x),bank=.041*std::sin(x*.019);
     const double berm=std::max(0.,std::abs(d)-13.0);
     const double dy=bank+std::copysign(.025*berm*(2.+.075*berm)/sq(1.+.075*berm),d);
@@ -77,7 +97,7 @@ inline sc::Ground snow(sc::Vec point){
         across=profileAt<true>(x,&Knot::y);
         along=profileAt<true>(x,&Knot::z);
     }else{
-        across=.234*std::cos(.018*x)-.234*std::cos(.039*x)+.9*std::cos(.009*x);
+        across=.234*std::cos(.018*x)-.234*std::cos(.039*x)+.09*std::cos(.009*x);
         auto derivative=[&](double m,double w){return -2*(x-m)/sq(w)*ridge(x,m,w);};
         auto waves=[&](double k,double m,double w){
             return k*std::cos(k*x)*ridge(x,m,w)+std::sin(k*x)*derivative(m,w);
@@ -98,43 +118,172 @@ struct Setup {
     bool valid()const{return ski>=0&&ski<=5&&weather>=0&&weather<=3&&(ski!=5||custom.valid());}
     bool daily()const{return ski==0&&weather==0;}
 };
+// The optional SC16 desktop solver supplies the original 32-bit ground query
+// and spline orientation only. Race rules, time and station stay in this core.
+struct ReturnPose {
+    sc::Vec position;
+    sc::Basis axes;
+    sc::Vec momentum,ground,normal;
+};
+static_assert(sizeof(ReturnPose)==84);
+struct ReturnSolver {
+    void* session=nullptr;
+    bool (*solve)(void*,float,ReturnPose&)=nullptr;
+};
+inline thread_local ReturnSolver DesktopReturn{};
 struct State : Setup {
+    sc::Vec crashMotion{};
     sc::Skier body{};
+    sc::ModernSki modern{};
     sc::Tuning tuning{};
     double x=0,y=0,z=height(0,0),speed=5.,vz=0,yaw=0,steer=0,tuck=0,brake=0;
-    double air=0,impact=0,time=0,penalty=0,top=0,flyTime=0,progress=0;
-    int tick=0,next=0,misses=0,jumps=0,contacts=0,lastGateTick=-1000;
+    double air=0,impact=0,time=0,top=0,flyTime=0,progress=0;
+    int tick=0,next=0,misses=0,jumps=0,flights=0,contacts=0,lastGateTick=-1000;
     double lastGateOffset=0;
-    float missedThrottle=0;
+    float missedThrottle=0,resetIn=0;
+    double resetAt=0;
+    float station=0,groundAlpha=-1.f;
+    void readSurface(){
+        const int condition=weather==3?1:weather;
+        groundAlpha=Maps?Maps->ground[condition].read(body.position.x,body.position.z):-1.f;
+        tuning=sc::TuningTable(values(),weather==3).sample(sc::Weather(condition),groundAlpha,weather==3);
+    }
+    double distance()const{return Original?station:x;}
+    void placeOnTrack(float at,bool start){
+        station=at;
+        auto p=Original->pointAt(at);p.y=0.f;
+        const auto floor=Original->piste.ground(p,5000.f);
+        if(floor.material){dnf=true;return;}
+        const float initialSpeed=start?5.f:10.f;
+        body.rotation.axes=Original->orientation(at);
+        body.normal=floor.normal;body.normal.normalize();
+        body.groundPoint={p.x,floor.height,p.z};
+        body.position={p.x,floor.height+(start?.06f:.5f),p.z};
+        body.momentum=body.rotation.axes.front*initialSpeed*sc::Mass;
+        ReturnPose exact;
+        if(!start&&DesktopReturn.solve&&DesktopReturn.solve(DesktopReturn.session,at,exact)){
+            body.position=exact.position;body.rotation.axes=exact.axes;
+            body.momentum=exact.momentum;body.groundPoint=exact.ground;body.normal=exact.normal;
+        }
+        const auto front=body.rotation.axes.front;
+        body.flying=false;
+        readSurface();
+        x=body.position.z;y=body.position.x;z=body.groundPoint.y;speed=initialSpeed;vz=0;
+        yaw=std::atan2(double(front.x),double(front.z));
+        grounded=true;crashed=false;resetIn=0;missedThrottle=0;air=0;
+    }
+    bool crashed=false;
     bool lastMiss=false,grounded=true,done=false,dnf=false;
     State(Setup setup={}):Setup(setup){
         if(!setup.valid()){dnf=true;return;}
-        const bool extreme=weather==3;
-        const sc::TuningTable table(values(),extreme);
-        // No SC16 ground alpha map is registered on the OSM courses.
-        tuning=table.sample(extreme?sc::Weather::Ice:sc::Weather(weather));
+        if(Original){
+            placeOnTrack(Original->start,true);
+            progress=station;
+            return;
+        }
+        readSurface();
         body.start(float(z));
         body.normal=snow(body.position).normal;
     }
-    double measuredSpeed()const{return body.forwardSpeed();}
-    double total()const{return time+penalty;}
-    double clearance()const{return z-height(x,y);}
+    double measuredSpeed()const{return modern.initialized?body.velocity().length():body.forwardSpeed();}
+    double total()const{return time;}
+    double clearance()const{
+        const double floor=height(x,y);
+        return Original&&floor< -90000.?0.:z-floor;
+    }
 };
-inline void step(State& s,sc::Control input){
+// SC16 uses distance on the start spline. The equivalent coordinate here is
+// the course's downhill X. Preserve spin, posture and RNG across a return.
+inline void returnToCourse(State& s){
+    s.modern={};
+    double at=std::max(0.,s.resetAt);
+    if(Original){
+        if(s.next<GateCount&&Original->flags[s.next].at<at)at=std::max(0.,Original->flags[s.next].at-20.);
+        s.placeOnTrack(float(at),false);
+        return;
+    }
+    if(s.next<GateCount&&gate(s.next).x<at)at=std::max(0.,gate(s.next).x-20.);
+    s.x=at;s.y=center(at);s.z=height(s.x,s.y);
+    const double slope=Practice?profileAt<true>(at,&Knot::y):
+        .234*std::cos(.018*at)-.234*std::cos(.039*at)+.09*std::cos(.009*at);
+    auto& b=s.body;
+    sc::Vec front{float(slope),0,1};front.normalize();
+    b.rotation.axes={sc::Up.cross(front),sc::Up,front};
+    b.position={float(s.y),float(s.z)+.5f,float(at)};
+    b.normal=snow(b.position).normal;
+    b.groundPoint={float(s.y),float(s.z),float(at)};
+    b.momentum=front*10.f*sc::Mass;
+    b.flying=false;
+    s.grounded=true;s.crashed=false;s.resetIn=0;s.missedThrottle=0;
+    s.speed=10;s.vz=0;s.yaw=std::atan(slope);s.air=0;
+}
+// D.DE tests the actual line through the pair of poles in the XZ plane.
+// Distance along the line is measured with the 3D pole separation.
+inline bool crossFlag(State& s,sc::Vec from,sc::Vec to){
+    const auto& gatePair=Original->flags[s.next];
+    const auto width=gatePair.right-gatePair.left;
+    auto side=[&](sc::Vec p){
+        const float d=width.z*p.x-width.x*p.z-(width.z*gatePair.left.x-width.x*gatePair.left.z);
+        return int(d>0)-int(d<0);
+    };
+    if(side(from)==side(to))return false;
+    const auto move=to-from,offset=from-gatePair.left;
+    const float det=move.x*width.z-width.x*move.z;
+    if(det==0)return false;
+    const float u=-(offset.x*move.z-offset.z*move.x)/det;
+    const float distance=width.length();
+    s.lastGateOffset=distance*u-distance*.5f;
+    s.lastGateTick=s.tick;
+    s.lastMiss=u<0.f||u>1.f;
+    if(s.lastMiss){
+        ++s.misses;s.missedThrottle=1.5f;s.resetIn=1.f;s.resetAt=s.station-20.f;
+    }else ++s.next;
+    return true;
+}
+inline void crash(State& s){
+    ++s.contacts;s.crashed=true;
+    s.crashMotion=s.body.motion;
+    if(s.resetIn<=0){s.resetIn=2.2f;s.resetAt=s.distance()-5.;}
+}
+// A legacy session advances the original desktop simulation. Unbound runs,
+// including the server and SC6 replays, use the project's C++ skier.
+struct MotionDriver {
+    void* session=nullptr;
+    bool (*advance)(void*,State&,sc::Control)=nullptr;
+    explicit operator bool()const{return advance!=nullptr;}
+};
+inline void step(State& s,sc::Control input,MotionDriver driver={}){
     if(s.done||s.dnf)return;
     if(s.tick>=MaxSteps){s.dnf=true;return;}
+    if(s.crashed){
+        ++s.tick;s.time=s.tick*Dt;
+        s.resetIn-=sc::Step;
+        if(s.resetIn<=0.f)returnToCourse(s);
+        if(s.tick==MaxSteps)s.dnf=true;
+        return;
+    }
     const double oldX=s.x,oldY=s.y,oldZ=s.z;
+    const auto previous=s.body.position;
     // d.dE increments the tick after collecting input, before updating d.db.
     const float clock=float(s.tick+1)*sc::Step;
     if(clock<=3.f){
         input.digital=input.analog=0;
+        if(!driver)input.press=false;
         input.throttle=clock<=1.f?0.f:1.f;
     }
     if(s.missedThrottle>0.f)s.missedThrottle-=sc::Step;
     if(s.missedThrottle>0.f)input.throttle=-.5f;
     const bool wasFlying=s.body.flying;
+    const float oldDistance=s.body.flightLength;
     const float priorY=s.body.velocity().y;
-    if(!s.body.tick(input,s.tuning,snow)){s.dnf=true;return;}
+    if(Maps)s.readSurface();
+    const bool terrain=driver?driver.advance(driver.session,s,input):s.modern.tick(s.body,input,s.tuning,snow);
+    if(s.dnf)return;
+    if(!terrain){
+        if(!Original){s.dnf=true;return;}
+        ++s.tick;s.time=s.tick*Dt;s.body.position=previous;crash(s);
+        return;
+    }
     const auto& b=s.body;
     const auto v=b.velocity(),f=b.rotation.axes.front;
     s.x=b.position.z;s.y=b.position.x;s.vz=v.y;
@@ -148,30 +297,58 @@ inline void step(State& s,sc::Control input){
     s.z=s.grounded?floorZ:std::max(floorZ,double(b.position.y)-.1);
     s.impact=std::max(0.,s.impact-Dt*2.);
     if(b.flying){
-        if(!wasFlying)++s.jumps;
+        if(!wasFlying)++s.flights;
+        if(oldDistance<10.f&&b.flightLength>=10.f)++s.jumps;
         s.air+=Dt;s.flyTime+=Dt;
     }else{
-        if(wasFlying)s.impact=clamp((v.y-priorY)/10.,0.,1.);
+        if(wasFlying)s.impact=clamp(driver?(v.y-priorY)/10.:s.modern.landingSpeed/8.,0.,1.);
         s.air=0;
     }
     ++s.tick;s.time=s.tick*Dt;s.top=std::max(s.top,s.measuredSpeed());
-    s.progress=std::max(s.progress,s.x);
-    if(!std::isfinite(s.x+s.y+s.z+s.speed+s.yaw)||std::abs(s.y-center(s.x))>Edge||
-       v.dot({f.x,0,f.z})< -10.f){
-        ++s.contacts;s.dnf=true;return;
+    if(!std::isfinite(s.x+s.y+s.z+s.speed+s.yaw)){s.dnf=true;return;}
+    if(!Original)s.progress=std::max(s.progress,s.x);
+    if((Maps&&Maps->crash.crash(b.position.x,b.position.z))||
+       (Original?Original->obstacles.touches(b):std::abs(s.y-center(s.x))>Edge)||v.dot({f.x,0,f.z})< -10.f){
+        if(Original&&floorZ< -90000.)s.z=oldZ;
+        if(Original&&v.dot({f.x,0,f.z})< -10.f){s.body.motion={};s.body.momentum={};}
+        crash(s);return;
     }
-    if(s.next<GateCount){
+    if(Original){
+        if(s.resetIn<=0&&s.next<GateCount)crossFlag(s,previous,b.position);
+        if(s.resetIn>0.f){
+            s.resetIn-=sc::Step;
+            if(s.resetIn<=0.f){returnToCourse(s);return;}
+        }
+        const float before=s.station;
+        s.station=Original->station(b.position,previous,before);
+        s.progress=std::max(s.progress,double(s.station));
+        if(s.station>=Finish&&before<Finish&&s.next==GateCount){
+            const float fraction=(float(Finish)-before)/(s.station-before);
+            s.done=true;s.progress=Finish;
+            // The desktop driver keeps its own clock convention. Modern
+            // crosses the finish inside the step that has just completed.
+            s.time=driver?int((clock+sc::Step*fraction)*1000.f)/1000.:
+                (s.tick-1+(Finish-before)/(s.station-before))*Dt;
+        }else if(s.tick==MaxSteps)s.dnf=true;
+        return;
+    }
+    if(s.resetIn<=0 && s.next<GateCount){
         const Gate g=gate(s.next);
         if(s.x>=g.x && oldX<g.x){
             const double gateY=oldY+(s.y-oldY)*(g.x-oldX)/(s.x-oldX);
             s.lastGateOffset=gateY-g.y;
             s.lastGateTick=s.tick;
             s.lastMiss=std::abs(s.lastGateOffset)>g.half;
-            if(s.lastMiss){++s.misses;s.penalty+=Penalty;s.missedThrottle=1.5f;}
-            ++s.next;
+            if(s.lastMiss){
+                ++s.misses;s.missedThrottle=1.5f;s.resetIn=1.f;s.resetAt=s.x-20.;
+            }else ++s.next;
         }
     }
-    if(s.x>=Finish){
+    if(s.resetIn>0.f){
+        s.resetIn-=sc::Step;
+        if(s.resetIn<=0.f)returnToCourse(s);
+    }
+    if(s.x>=Finish&&s.next==GateCount){
         s.done=true;
         const double fraction=(Finish-oldX)/(s.x-oldX);
         s.time-=(1.-fraction)*Dt;
@@ -186,8 +363,8 @@ inline void step(State& s,unsigned key){
 }
 // Versioned replays isolate old 120 Hz results. Digital controls take one
 // byte per tick. Preserve both IEEE 754 axes exactly for analog gamepads.
-inline std::string header(Setup setup){
-    std::string tape="SC4";
+inline std::string header(Setup setup,MotionDriver driver={}){
+    std::string tape=driver?"L16":"SC6";
     tape+=char('0'+setup.ski);tape+=char('0'+setup.weather);
     if(setup.ski==5)for(int n:{setup.custom.turn,setup.custom.edge,setup.custom.glide})
         tape+=std::to_string(1000+n).substr(1);
@@ -199,15 +376,16 @@ inline void record(std::string& tape,sc::Control c){
         return;
     }
     tape+=c.press?'y':'x';
-    for(float axis:{c.analog,c.throttle}){
+    // A keyboard turn combined with a partial trigger still needs both axes.
+    for(float axis:{c.digital!=0.f?c.digital:c.analog,c.throttle}){
         const auto bits=std::bit_cast<uint32_t>(axis);
         for(int b=28;b>=0;b-=4)tape+="0123456789abcdef"[(bits>>b)&15];
     }
 }
-inline bool replay(const std::string& tape,State& s,std::vector<State>* frames=nullptr){
+inline bool replay(const std::string& tape,State& s,std::vector<State>* frames=nullptr,MotionDriver driver={}){
     if(frames)frames->clear();
     s=State{};
-    if(tape.size()<6||tape.size()>MaxTape||tape.compare(0,3,"SC4"))return false;
+    if(tape.size()<6||tape.size()>MaxTape||tape.compare(0,3,driver?"L16":"SC6"))return false;
     Setup setup{tape[3]-'0',tape[4]-'0'};
     size_t i=5;
     if(setup.ski==5){
@@ -239,10 +417,10 @@ inline bool replay(const std::string& tape,State& s,std::vector<State>* frames=n
                 *axis=std::bit_cast<float>(bits);
                 if(!std::isfinite(*axis)||std::abs(*axis)>1.f)return false;
             }
-            step(s,input);
+            step(s,input,driver);
         }else{
             if(c<'A'||!valid(c-'A'))return false;
-            step(s,unsigned(c-'A'));
+            step(s,keyboard(unsigned(c-'A')),driver);
         }
         if(frames)frames->push_back(s);
     }
@@ -258,14 +436,14 @@ struct SectorReview {
 inline SectorReview review(const std::vector<State>& run,const std::vector<State>& rival){
     SectorReview out;
     if(run.empty()||rival.empty()||!run.back().done||!rival.back().done)return out;
-    auto split=[](const std::vector<State>& frames,double x){
-        return std::lower_bound(frames.begin(),frames.end(),x,[](const State& a,double b){return a.progress<b;});
+    auto split=[](const std::vector<State>& frames,int index){
+        if(index==GateCount)return frames.end()-1;
+        return std::lower_bound(frames.begin(),frames.end(),index+1,[](const State& a,int n){return a.next<n;});
     };
     double delta=0;
     int prev=0;
     for(int i=0;i<=GateCount;++i){
-        const double x=i==GateCount?Finish:gate(i).x;
-        const auto a=split(run,x),b=split(rival,x);
+        const auto a=split(run,i),b=split(rival,i);
         if(a==run.end()||b==rival.end())return {};
         const double now=a->total()-b->total();
         if(now-delta>out.loss+.0005)out={i,std::max(0,prev-Hz),now-delta};

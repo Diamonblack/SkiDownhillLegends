@@ -1,4 +1,5 @@
 #include "SkiVisual.h"
+#include "RacingMode.h"
 #include "RacerVisual.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -53,6 +54,8 @@ double SnowGap(const FTransform& T){
 }
 
 UStaticMesh* LoadRaceSki(){
+    if(RacingMode::Legacy())return LoadObject<UStaticMesh>(nullptr,
+        TEXT("/Game/LegacySC16/SC16Equipment/Skis/SM_SkiSC16/StaticMeshes/SM_SkiSC16.SM_SkiSC16"));
     return LoadObject<UStaticMesh>(nullptr,
         TEXT("/Game/SC16Equipment/Skis/SM_SkiSC16/StaticMeshes/SM_SkiSC16.SM_SkiSC16"),nullptr,LOAD_NoWarn);
 }

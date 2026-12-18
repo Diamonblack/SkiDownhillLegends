@@ -161,8 +161,9 @@ struct Skier {
             const float limit=9.81f*ski.grip[stance];
             const float sliding=-lateral*ski.lateral[stance];
             float edge=-lateral*hz;
-            if(std::abs(edge)>limit)edge=edge*limit/std::abs(edge);
-            const float applied=std::abs(edge)>std::abs(sliding)?edge:sliding;
+            const float demand=std::abs(edge);
+            if(demand>limit)edge=edge*limit/demand;
+            const float applied=std::min(demand,limit)>std::abs(sliding)?edge:sliding;
             accel=side*applied+forward*(-1.f)*forward.dot(velocity())*ski.glide;
             slip=slip*.9f+applied*.1f;
             gripForce=gripForce*.9f+edge*.1f;

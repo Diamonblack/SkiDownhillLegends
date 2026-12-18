@@ -1,4 +1,5 @@
 #include "RacerVisual.h"
+#include "RacingMode.h"
 
 #include "Animation/AnimSequence.h"
 #include "Components/PoseableMeshComponent.h"
@@ -29,7 +30,7 @@ struct FVisualSet {
     UAnimSequence* Animations[UE_ARRAY_COUNT(ClipNames)]{};
     bool Load(const FString& Name){
         const FString Folder=Name==TEXT("AlpinRacer")?TEXT("/Game/AlpinKit/Athlete/AlpinRacer/SkeletalMeshes/"):
-            FString::Printf(TEXT("/Game/SC16Rider/%s/SkeletalMeshes/"),*Name);
+            (RacingMode::Legacy()?FString(TEXT("/Game/LegacySC16/SC16Rider/")):FString(TEXT("/Game/SC16Rider/")))+Name+TEXT("/SkeletalMeshes/");
         auto Path=[&](const FString& Item){return Folder+Item+TEXT(".")+Item;};
         Asset=LoadObject<USkeletalMesh>(nullptr,*Path(Name));
         if(!Asset)return false;
@@ -51,14 +52,16 @@ FName RacerAnkle(const UPoseableMeshComponent* Mesh,bool Right){
 UPoseableMeshComponent* CreateRacerVisual(AActor* Owner,FAlpinMotionBank& Clips){
     FString Rider;
     FParse::Value(FCommandLine::Get(),TEXT("Rider="),Rider);
+    if(RacingMode::Legacy()&&Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase))Rider=TEXT("Classic");
     const TCHAR* Name=Rider.Equals(TEXT("Sport"),ESearchCase::IgnoreCase)?TEXT("SC16Sport"):
         Rider.Equals(TEXT("Woman"),ESearchCase::IgnoreCase)?TEXT("SC16Woman"):
         Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase)?TEXT("AlpinRacer"):TEXT("SC16Rider");
     FVisualSet Set;
     if(!Set.Load(Name)){
-        if(Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase)||!Set.Load(TEXT("AlpinRacer")))return nullptr;
+        if(RacingMode::Legacy()||Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase)||!Set.Load(TEXT("AlpinRacer")))return nullptr;
     }
     USkeletalMesh* Asset=Set.Asset;
+    UE_LOG(LogTemp,Display,TEXT("ALPIN_RIDER_MESH name=%s lods=%d"),*Asset->GetName(),Asset->GetLODNum());
     Clips.Reset();
     // Sample the ten authored clips once. Each pose contains parent-relative
     // joint transforms so blending preserves the lengths of the limbs.
@@ -135,6 +138,62 @@ bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clip
     }
     Mesh->MarkRefreshTransformDirty();
     Mesh->RefreshBoneTransforms();
+
+    // Phase 2 Procedural Athlete Micro-Dynamics (100% deterministic & replay-safe;
+    // operates strictly above pelvis bkn_c so ankle/ski binding anchors frs_l/r remain exact).
+    if(IsOriginalRig(Mesh)){
+        auto ApplyComponentDelta=[&](const FName BoneName,const FQuat& DeltaCS){
+            const int32 Idx=Mesh->GetBoneIndex(BoneName);
+            if(Idx==INDEX_NONE)return;
+            const FName ParentName=Mesh->GetParentBone(BoneName);
+            const FQuat ParentCS=ParentName!=NAME_None
+                ?Mesh->GetSocketTransform(ParentName,RTS_Component).GetRotation()
+                :FQuat::Identity;
+            const FQuat CurCS=Mesh->GetSocketTransform(BoneName,RTS_Component).GetRotation();
+            Bones[Idx].SetRotation((ParentCS.Inverse()*(DeltaCS*CurCS)).GetNormalized());
+        };
+
+        // 1. High-speed icy-piste suspension chatter on lower/upper spine (rkn_c, slt_c)
+        const double Speed=S.measuredSpeed();
+        if(S.grounded && Speed>16.){
+            const double ChatterAmp=alpin::clamp((Speed-16.)/24.,0.,1.)*(0.65+0.35*Turn);
+            const double WaveP=std::sin(S.x*2.45)*0.65+std::sin(S.x*5.90)*0.35;
+            const double WaveR=std::cos(S.x*3.15)*0.60+std::sin(S.x*7.10)*0.40;
+            const FQuat SpineChatter=FQuat(FVector::ForwardVector,FMath::DegreesToRadians(WaveP*1.25*ChatterAmp))
+                *FQuat(FVector::RightVector,FMath::DegreesToRadians(WaveR*0.85*ChatterAmp));
+            ApplyComponentDelta(TEXT("rkn_c"),SpineChatter);
+            Mesh->MarkRefreshTransformDirty();
+            Mesh->RefreshBoneTransforms();
+        }
+
+        // 2. Gate Apex Look-At + Carving Horizon Stabilization + Aero Tuck Chin Lift on head (hls_1_c)
+        double LookYawDeg=S.steer*12.5;
+        if(S.next>=0 && S.next<alpin::GateCount){
+            const auto G=alpin::gate(S.next);
+            const double DX=G.x-S.x,DY=G.y-S.y;
+            const double Dist=std::hypot(DX,DY);
+            const double Ahead=alpin::Original?DX*std::cos(S.yaw)+DY*std::sin(S.yaw):DX;
+            if(Ahead>2. && Dist<110.){
+                double RelYaw=std::atan2(DY,DX)-S.yaw;
+                while(RelYaw>alpin::Pi)RelYaw-=2.*alpin::Pi;
+                while(RelYaw<-alpin::Pi)RelYaw+=2.*alpin::Pi;
+                const double GateWeight=alpin::clamp(1.-(Dist-18.)/92.,0.,1.);
+                LookYawDeg=FMath::Lerp(LookYawDeg,FMath::RadiansToDegrees(RelYaw)*0.72,GateWeight*0.75);
+            }
+        }
+        LookYawDeg=alpin::clamp(LookYawDeg,-20.,20.);
+        // Counter-roll head slightly toward level horizon while carving hard (steer > 0 leans right -> +Y rolls left)
+        const double CounterRollDeg=S.grounded?alpin::clamp(S.steer*13.5,-14.,14.):0.;
+        // Lift chin gently in deep aero tuck so racer sights downhill through upper goggle visor
+        const double ChinLiftDeg=alpin::clamp(S.tuck,0.,1.)*6.5+(S.grounded?0.:-4.0);
+        const FQuat HeadDelta=
+            FQuat(FVector::UpVector,FMath::DegreesToRadians(LookYawDeg))
+            *FQuat(FVector::RightVector,FMath::DegreesToRadians(CounterRollDeg))
+            *FQuat(FVector::ForwardVector,FMath::DegreesToRadians(ChinLiftDeg));
+        ApplyComponentDelta(TEXT("hls_1_c"),HeadDelta);
+        Mesh->MarkRefreshTransformDirty();
+        Mesh->RefreshBoneTransforms();
+    }
 
     // The UE import faces +Y, with the left foot on +X. Use both ski
     // contact points for banking and the ski direction for airborne pitch.

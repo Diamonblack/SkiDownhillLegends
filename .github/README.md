@@ -8,12 +8,20 @@ When the original *Ski Challenge* was discontinued on PC, we missed the thrill o
 
 Ski Downhill Legends is a downhill ski racing prototype for Windows built with Unreal Engine 5.9 and C++. The source includes the race simulation, course profiles and procedural mountain generation.
 
-## Build the editor target
+## Run a race from source
 
-Install Unreal Engine 5.9 and Visual Studio with the Game development with C++ workload. From the repository root, run PowerShell with your local engine path.
+Install Unreal Engine 5.9 and Visual Studio with the Game development with C++ workload. In PowerShell, set the path to your engine installation and run these commands from the repository root.
 
 ```powershell
-.\Build-Unreal.ps1 -EngineRoot 'E:\Epic Games\UE_5.9'
+$engine = 'C:\Program Files\Epic Games\UE_5.9'
+.\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Saslong -Smoke
+.\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Saslong -Demo
 ```
 
-The internal Unreal module and project file retain the name AlpinRacing. This source release excludes the local Content library, research files and Cup server. A fresh checkout lacks the rider, equipment and scenery assets used by the full game.
+The first command builds the editor target and runs a headless race. Look for `ALPIN_SMOKE_OK`. The second opens the replay. Press **Enter** to race, steer with **A/D** or the arrow keys, tuck with **W** and brake with **S**. Use `-Run` in place of `-Demo` to start at the gate.
+
+On a fresh checkout the script selects a procedural rider, skis and terrain using Unreal's built-in shapes and materials. The training pilot generates the reference run in memory and checks it by replaying the inputs. No saved races or downloaded game content are required for this mode.
+
+## Scope of this release
+
+The Unreal project and module are named AlpinRacing. The repository excludes the local Content library, imported tracks, research files, import tools and Cup server. SC16 courses and Legacy mode require separate local files. The public build supports offline racing on the built-in Modern courses.
