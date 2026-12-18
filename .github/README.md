@@ -1,61 +1,84 @@
-# SKI DOWNHILL LEGENDS
+<p align="center">
+  <img src="legends.svg" width="100%" alt="Ski Downhill Legends">
+</p>
 
-**Every hundredth counts.** Downhill ski racing for Windows, built in C++ with Unreal Engine 5.9.
+<p align="center">
+  <strong>Every hundredth counts.</strong> &nbsp; Downhill ski racing for Windows · Unreal Engine 5.9 · C++
+</p>
 
-![Classic racer number 1 carving below the gondolas on Sonnenjoch](screenshots/sonnenjoch.png)
+<p align="center">
+  <a href="#race-from-source"><strong>Start racing</strong></a> &nbsp; · &nbsp;
+  <a href="#controls">Controls</a> &nbsp; · &nbsp;
+  <a href="#deutsch">Deutsch</a> &nbsp; · &nbsp;
+  <a href="https://github.com/Diamonblack/ski-downhill-legends/issues/new">Share your time</a>
+</p>
 
-[Race from source](#race-from-source) · [Controls](#controls) · [Deutsch](#deutsch) · [Give feedback](https://github.com/Diamonblack/ski-downhill-legends/issues/new)
-
-We used to spend whole evenings on one *Ski Challenge* course, chasing a hundredth of a second. When the original PC game ended, we missed that feeling. So we started building **Ski Downhill Legends**.
+![Classic racer number 1 carving below the red gondolas on Sonnenjoch](screenshots/sonnenjoch.png)
 
 ## Can you beat 1:11.195?
 
-Our training pilot cleared all **20 gates on Sonnenjoch** in **1:11.195**. Try beating that time with the default setup. Start the turn a little earlier on your second run, then check your exit speed in the replay.
+Our training pilot cleared all **20 gates on Sonnenjoch** in **1:11.195** with the default setup. Take a run, press **V** to replay it, then use **Y** to slow down the turn where you lost speed. On your next run, try starting that turn a ski length earlier.
 
-| ![The 2027 Classic racer in a downhill tuck with blue boots and a mirrored visor](screenshots/line.png) | ![TV replay with the race clock, speed and gate count](screenshots/replay.png) |
-|:---:|:---:|
-| **Classic 2027** · Racing tuck | **TV replay** · Check your speed |
+| ![Classic 2027 tucked over the skis](screenshots/line.png) | ![The skier airborne between the blue gates](screenshots/jump.png) | ![TV replay showing speed, airtime and gate count](screenshots/replay.png) |
+|:---:|:---:|:---:|
+| **Racing tuck** | **Over the crest** | **TV replay** |
 
-Look for the red gondolas above the course. Follow the tracks behind your skis and watch where they break as you leave the snow. The simulation records your inputs at 100 Hz so you can replay each turn.
+*In-game captures from Sonnenjoch with the Classic 2027 racer. The two close-ups use a custom camera with the HUD hidden.*
 
-*Captured in Unreal Engine on Sonnenjoch with the included Classic 2027 racer, skis and poles. Two shots use a close-up camera with the HUD hidden.*
+We used to spend whole evenings on one *Ski Challenge* course, chasing a hundredth of a second. When the original PC game ended, we missed that feeling. So we started building **Ski Downhill Legends**.
 
 ## Race from source
 
 This is a playable **Windows prototype**. You need **Unreal Engine 5.9** and **Visual Studio** with the **Game development with C++** workload. There is no standalone installer yet.
 
-From the repository root, open PowerShell and set the path to your engine installation.
+1. [Download the source ZIP](https://github.com/Diamonblack/ski-downhill-legends/archive/refs/heads/main.zip) and extract it, or clone this repository.
+2. Open PowerShell in the folder containing `Build-Unreal.ps1`. Set `$engine` to your Unreal installation and run the commands below.
+3. Press **Enter** at the start gate. Use **A** and **D** to steer, **W** to tuck and **S** to brake.
 
 ```powershell
 $engine = 'C:\Program Files\Epic Games\UE_5.9'
 .\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Sonnenjoch -Procedural -Run
 ```
 
-Press **Enter** at the start gate. The `-Procedural` flag selects the generated mountain. The build script verifies the bundled archives and unpacks the selected racer and shared equipment into `Content/` automatically. It preserves existing files.
+**Choose your racer** &nbsp; · &nbsp; Classic starts with bib **1** by default. Add `-Rider Sport` or `-Rider Woman` to the launch command to switch racers.
 
-**Remaster 2027** includes three animated racers. Start with **Classic** (number 1) or add `-Rider Sport` or `-Rider Woman` to the command above.
+<details>
+<summary><strong>Watch a reference run on Saslong</strong></summary>
 
-To watch a reference run first, try **Saslong**. Press **Enter** during the replay to take your own run from the top.
+Use the same PowerShell window. Press **Enter** during the replay to start your own run from the top.
 
 ```powershell
 .\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Saslong -Demo
 ```
 
+</details>
+
 <details>
-<summary>Check the build without opening a game window</summary>
+<summary><strong>Check the build without opening a game window</strong></summary>
 
 ```powershell
 .\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Saslong -Smoke
 ```
 
-Look for `ALPIN_SMOKE_OK`. The training pilot drives a run, then the simulation replays the recorded inputs to verify the result.
+Look for `ALPIN_SMOKE_OK`. The training pilot drives a run and the simulation replays the recorded inputs to verify the result.
+
+</details>
+
+<details>
+<summary><strong>Included assets and project scope</strong></summary>
+
+The public build supports offline racing on the built-in Modern courses. The `-Procedural` flag selects the generated mountain. The simulation records inputs at 100 Hz for replays.
+
+The build script verifies the [Remaster 2027 archives](../Remaster2027/) and unpacks the selected racer, animations, materials, skis and poles into `Content/`. Existing files are preserved.
+
+The Unreal project and module are named `AlpinRacing`. Imported tracks, the rest of the local asset library, research files, import tools and the Cup server are excluded. Legacy mode and SC16 tracks require separate local files.
 
 </details>
 
 ## Controls
 
 | On the piste | Key | Replay and camera | Key |
-|---|---|---|---|
+|:---|:---|:---|:---|
 | Start / restart | `Enter` / `R` | Replay your run | `V` |
 | Steer | `A` `D` or `←` `→` | Cycle cameras | `C` |
 | Tuck / brake | `W` / `S` | Toggle quarter speed | `Y` |
@@ -64,14 +87,18 @@ Look for `ALPIN_SMOKE_OK`. The training pilot drives a run, then the simulation 
 
 ## Deutsch
 
-**Jede Hundertstel zählt.** Wir haben früher ganze Abende damit verbracht, bei *Ski Challenge* die schnellste Linie zu finden. Dieses Gefühl wollen wir mit Ski Downhill Legends zurück auf den PC bringen.
+**Jede Hundertstel zählt.** Früher haben wir bei *Ski Challenge* ganze Abende damit verbracht, die schnellste Linie zu finden. Dieses Gefühl wollen wir mit Ski Downhill Legends zurück auf den PC bringen.
 
-Schaffst du die **20 Tore am Sonnenjoch in weniger als 1:11,195**? So lange hat unser Trainingsfahrer mit den Standardeinstellungen gebraucht. [So startest du das Rennen unter Windows.](#race-from-source) Drücke **Enter**, steuere mit **A/D**, geh mit **W** in die Hocke und bremse mit **S**. Mit **V** siehst du deinen Lauf noch einmal. Wechsle mit **C** die Kamera und prüfe mit **Y** in Zeitlupe, wo du Tempo verloren hast.
+Schaffst du die **20 Tore am Sonnenjoch in weniger als 1:11,195**? Das ist die Zeit unseres Trainingsfahrers mit den Standardeinstellungen.
 
-**Remaster 2027** enthält drei animierte Fahrermodelle mit Ski und Stöcken. Das Startskript entpackt die benötigten Dateien automatisch und lässt vorhandene Dateien unverändert. Standardmäßig fährst du mit **Classic** (Startnummer 1). Für die anderen Modelle ergänze den Startbefehl um `-Rider Sport` oder `-Rider Woman`.
+- **Starten** &nbsp; [Folge der Startanleitung für Windows](#race-from-source). Du brauchst Unreal Engine 5.9 und Visual Studio mit der Workload „Spieleentwicklung mit C++“.
+- **Fahrer wählen** &nbsp; Das Skript entpackt die benötigten Dateien automatisch. Du startest mit Classic (Startnummer 1). Für die anderen Modelle ergänze den Befehl um `-Rider Sport` oder `-Rider Woman`.
+- **Fahren** &nbsp; Starte mit **Enter**, steuere mit **A/D**, geh mit **W** in die Hocke und bremse mit **S**. Mit **V** siehst du deinen Lauf noch einmal. Wechsle mit **C** die Kamera und prüfe mit **Y** in Zeitlupe, wo du Tempo verloren hast.
 
-## Project scope
+---
 
-The public build supports offline racing on the built-in Modern courses. The project and module are named `AlpinRacing`. The scenery is generated in code. The repository includes the Remaster 2027 racers, their animations, materials and equipment. Imported tracks, the rest of the local asset library, research files, import tools and the Cup server are excluded. Legacy mode and SC16 tracks require separate local files.
-
-**How did your run go?** [Share your time or tell us which gate gave you trouble](https://github.com/Diamonblack/ski-downhill-legends/issues/new). Include the course, camera angle and what happened so we can replay the same section.
+<p align="center">
+  <strong>How did your run go?</strong><br>
+  <a href="https://github.com/Diamonblack/ski-downhill-legends/issues/new">Post your time or tell us which gate gave you trouble</a>
+  &nbsp; · &nbsp; <a href="#race-from-source">Back to the start</a>
+</p>

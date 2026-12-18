@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="264" viewBox="0 0 1280 264" role="img" aria-labelledby="name">
+<title id="name">Ski Downhill Legends</title>
+<defs>
+  <linearGradient id="sky" x2="1" y2=".24">
+    <stop stop-color="#051831"/><stop offset=".56" stop-color="#0b3156"/><stop offset="1" stop-color="#1b78aa"/>
+  </linearGradient>
+  <linearGradient id="ice" x2=".35" y2="1">
+    <stop stop-color="#ffffff"/><stop offset="1" stop-color="#78d8ff"/>
+  </linearGradient>
+  <g id="cabin">
+    <path d="M-7 0H8M1 0V14L-5 20V27" fill="none" stroke="#041729" stroke-width="4"/>
+    <path fill="#061a32" d="M-22 25H21L28 33V59L20 68H-20L-28 59V33Z"/>
+    <path fill="#ff4939" d="M-25 34L-20 27H20L25 34ZM-26 52H26V58L19 65H-19L-26 58Z"/>
+    <path fill="#b3ecff" d="M-24 36H-15V49H-24ZM-12 36H2V49H-12ZM5 36H22V49H5Z"/>
+    <path fill="#2c75a1" d="M-12 47L2 38V49H-12ZM5 45L21 37V49H5Z"/>
+  </g>
+</defs>
+<path fill="url(#sky)" d="M0 0H1280V264H0Z"/>
+<circle cx="1115" cy="111" r="79" fill="#ff5944"/>
+<path fill="#4093bb" d="M620 230L782 121L813 135L874 90L916 107L999 68L1092 145L1138 126L1203 86L1280 121V264H620Z"/>
+<path fill="#80c8e4" d="M738 179L875 89L853 118L868 115L822 157L807 148ZM1132 142L1203 86L1280 121L1202 106L1190 125L1184 114Z"/>
+<path fill="#145585" d="M505 264L707 179L750 187L792 157L824 162L887 109L912 108L980 40L1023 60L1089 139L1140 160L1280 99V264Z"/>
+<path fill="url(#ice)" d="M591 256L750 187L791 156L824 162L887 109L912 108L980 40L1023 60L1089 139L1043 106L1025 82L1005 75L1020 116L980 66L950 120L928 131L910 157L927 118L896 149L903 123L886 128L847 171L812 181L822 171L790 174L739 206Z"/>
+<path fill="#6db7d7" d="M979 83L974 141L939 182L959 142L942 148ZM1026 105L1094 177L1050 155ZM829 201L894 161L856 193L892 179L785 231Z"/>
+<path fill="#092f55" d="M546 264L726 210L785 214L914 173L882 204L963 172L1008 123L1040 170L1091 187L1134 161L1280 110V264Z"/>
+<path fill="#4a93b8" d="M884 211L962 172L1008 123L982 178L953 184L922 208L930 194ZM1033 215L1149 152L1280 110L1200 157L1212 157L1141 188L1164 166Z"/>
+<path fill="#061c37" d="M609 264L837 229L950 225L1086 193L1117 202L1280 148V264Z"/>
+<path fill="#0d3d62" d="M802 264L1280 193V264Z"/>
+<path fill="#68cdef" d="M1009 264L1280 212V226Z"/>
+<path fill="#e1faff" d="M1092 264L1280 226V264Z"/>
+<path fill="none" stroke="#06172d" stroke-width="3" d="M765 -4Q1036 67 1288 77"/>
+<use href="#cabin" transform="translate(860 19) scale(.53)"/>
+<use href="#cabin" transform="translate(1183 68) scale(1.16)"/>
+<path fill="#ff4637" d="M73 40H252L233 129H54Z"/>
+<g transform="translate(93 51) skewX(-12) scale(1.05)" fill="#ffffff" fill-rule="evenodd">
+  <path transform="translate(0)" d="M44 0H9L0 9V31L7 38H29V50H0V64H35L44 55V33L37 26H15V14H44Z"/>
+  <path transform="translate(50)" d="M0 0H15V25H19L30 0H47L32 31L47 64H30L19 39H15V64H0Z"/>
+  <path transform="translate(103)" d="M0 0H15V64H0Z"/>
+</g>
+<g transform="translate(278 51) skewX(-12) scale(1.05)" fill="#ffffff" fill-rule="evenodd">
+  <path transform="translate(0)" d="M0 0H33L45 12V52L33 64H0ZM15 14V50H26L30 46V18L26 14Z"/>
+  <path transform="translate(51)" d="M10 0H36L46 10V54L36 64H10L0 54V10ZM15 17V47L18 50H28L31 47V17L28 14H18Z"/>
+  <path transform="translate(103)" d="M0 0H15L18 42L26 8H40L48 42L51 0H66L58 64H40L33 35L26 64H8Z"/>
+  <path transform="translate(175)" d="M0 0H15L32 34V0H46V64H31L14 30V64H0Z"/>
+  <path transform="translate(227)" d="M0 0H15V25H31V0H46V64H31V39H15V64H0Z"/>
+  <path transform="translate(279)" d="M0 0H15V64H0Z"/>
+  <path transform="translate(300)" d="M0 0H15V50H39V64H0Z"/>
+  <path transform="translate(345)" d="M0 0H15V50H39V64H0Z"/>
+</g>
+<g transform="translate(52 147) skewX(-12) scale(1.21)" fill="#83deff" fill-rule="evenodd">
+  <path transform="translate(0)" d="M0 0H15V50H39V64H0Z"/>
+  <path transform="translate(45)" d="M0 0H41V14H15V25H37V38H15V50H41V64H0Z"/>
+  <path transform="translate(92)" d="M10 0H45V14H18L15 17V47L18 50H31V39H23V26H46V64H10L0 54V10Z"/>
+  <path transform="translate(144)" d="M0 0H41V14H15V25H37V38H15V50H41V64H0Z"/>
+  <path transform="translate(191)" d="M0 0H15L32 34V0H46V64H31L14 30V64H0Z"/>
+  <path transform="translate(243)" d="M0 0H33L45 12V52L33 64H0ZM15 14V50H26L30 46V18L26 14Z"/>
+  <path transform="translate(294)" d="M44 0H9L0 9V31L7 38H29V50H0V64H35L44 55V33L37 26H15V14H44Z"/>
+</g>
+<path fill="#ff4637" d="M489 147H517L501 224H473ZM526 147H544L528 224H510ZM553 147H561L545 224H537Z"/>
+</svg>
