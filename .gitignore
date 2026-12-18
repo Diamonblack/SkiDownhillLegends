@@ -22,3 +22,10 @@ Geo/FIS/*.txt
 !/Config/
 !/AlpinRacing.uproject
 !/Build-Unreal.ps1
+!/Remaster2027/
+/Remaster2027/*
+!/Remaster2027/Classic.zip
+!/Remaster2027/Normals.zip
+!/Remaster2027/Shared.zip
+!/Remaster2027/Sport.zip
+!/Remaster2027/Woman.zip

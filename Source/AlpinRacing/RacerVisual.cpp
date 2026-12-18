@@ -58,7 +58,7 @@ UPoseableMeshComponent* CreateRacerVisual(AActor* Owner,FAlpinMotionBank& Clips)
         Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase)?TEXT("AlpinRacer"):TEXT("SC16Rider");
     FVisualSet Set;
     if(!Set.Load(Name)){
-        if(RacingMode::Legacy()||Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase)||!Set.Load(TEXT("AlpinRacer")))return nullptr;
+        if(RacingMode::Remaster()||RacingMode::Legacy()||Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase)||!Set.Load(TEXT("AlpinRacer")))return nullptr;
     }
     USkeletalMesh* Asset=Set.Asset;
     UE_LOG(LogTemp,Display,TEXT("ALPIN_RIDER_MESH name=%s lods=%d"),*Asset->GetName(),Asset->GetLODNum());

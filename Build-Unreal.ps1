@@ -23,9 +23,52 @@ Write-Output "ALPIN_START mode=$RacingMode course=$Piste rider=$Rider"
 $skiOptions=' -SkiWeather='+$Weather+' -RacingMode='+$RacingMode
 if($Procedural -and $Piste -like 'SC16*'){throw 'Procedural scenery requires a built-in Modern course.'}
 $sourceOnly = $Procedural -or ($Piste -notlike 'SC16*' -and !(Test-Path "$PSScriptRoot\Content\AlpinKit") -and
-    !(Test-Path "$PSScriptRoot\Content\SC16Rider") -and !(Test-Path "$PSScriptRoot\Content\SC16Equipment"))
+    !(Test-Path "$PSScriptRoot\Content\SC16World2027"))
+function Install-RemasterRider([string]$variant){
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $checksums=@{
+        Classic='5d1d36a16d7a2dea8ce00bed993d37525a7cb05e5e9a09c3db4c1f4c5d0b3e8f'
+        Normals='a508fc99c9a47a8abff3047bee33e9afbb903ce91b6d9d056fdc78a47ff03b52'
+        Shared='65ab0857189b74a1871225333099cae9180f879d12828651b48b4175d3ca743e'
+        Sport='480ab18c652ea2b5613666c59aca677f2cf02315cdd747abaaf7cafc24a4f416'
+        Woman='78e2aa20ed18cb71e04436811a6497ca642920bff9b421f07e8f61332916b1e9'
+    }
+    $content=[IO.Path]::GetFullPath("$PSScriptRoot\Content\")
+    foreach($pack in 'Shared','Normals',$variant){
+        $path="$PSScriptRoot\Remaster2027\$pack.zip"
+        if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $checksums[$pack]){
+            throw "Unexpected SHA256 for $pack.zip. Restore the archive from this checkout."
+        }
+        $zip=[IO.Compression.ZipFile]::OpenRead($path)
+        try {
+            foreach($entry in $zip.Entries){
+                $dest=[IO.Path]::GetFullPath([IO.Path]::Combine($content,$entry.FullName))
+                if(!$dest.StartsWith($content,[StringComparison]::OrdinalIgnoreCase) -or $dest -notlike '*.uasset'){
+                    throw "Invalid asset path: $($entry.FullName)"
+                }
+                # Local reimports take precedence over the distributed packages.
+                if([IO.File]::Exists($dest)){continue}
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$dest,$false)
+            }
+        }finally{$zip.Dispose()}
+    }
+}
 if($sourceOnly){
-    Write-Output 'Using procedural scenery and rider (source checkout).'
+    $model=@{Classic='SC16Rider';Sport='SC16Sport';Woman='SC16Woman'}[$Rider]
+    if($model -and (Test-Path -LiteralPath "$PSScriptRoot\Remaster2027")){
+        Install-RemasterRider $Rider
+    }
+    if($model -and (Test-Path -LiteralPath "$PSScriptRoot\Content\SC16Rider\$model\SkeletalMeshes\$model.uasset")){
+        foreach($asset in 'SC16Equipment\Skis\SM_SkiSC16\StaticMeshes\SM_SkiSC16.uasset',
+                          'SC16Equipment\Poles\SM_PoleSC16\StaticMeshes\SM_PoleSC16.uasset'){
+            if(!(Test-Path -LiteralPath "$PSScriptRoot\Content\$asset")){throw "Missing remaster equipment: $asset"}
+        }
+        Write-Output "Using procedural scenery with Remaster 2027 ($Rider)."
+        $skiOptions+=' -AlpinRemaster'
+    }else{
+        Write-Output 'Using procedural scenery and fallback rider (no matching remaster installed).'
+    }
     $skiOptions+=' -AlpinSourceOnly'
 }
 if($Piste -like 'SC16*' -and !(Test-Path "$PSScriptRoot\Saved\SC16Tracks\$Piste.bin") -and !(Test-Path "$PSScriptRoot\Tools\ImportSC16.py")){
@@ -94,6 +137,8 @@ try {
         if($proc.ExitCode -ne 0 -or !(Select-String -Path $log -Pattern "ALPIN_SMOKE_OK .*course=$name\s*$" -Quiet)){throw "Smoke failed. ExitCode $($proc.ExitCode), see $log"}
         if(!(Select-String -Path $log -SimpleMatch "ALPIN_MODE $RacingMode " -Quiet)){throw "Mode mismatch, see $log"}
         if($sourceOnly -and !(Select-String -Path $log -SimpleMatch 'ALPIN_PROCEDURAL_OK ' -Quiet)){throw "Procedural check failed, see $log"}
+        if($sourceOnly -and $model -and $skiOptions.Contains(' -AlpinRemaster') -and
+            !(Select-String -Path $log -SimpleMatch "model=$model slots=13" -Quiet)){throw "Rider mismatch, see $log"}
         if($RacingMode -eq 'Legacy' -and !(Select-String -Path $log -SimpleMatch 'ALPIN_LEGACY_OK' -Quiet)){throw "Legacy check failed, see $log"}
         if($RacingMode -eq 'Modern' -and (Select-String -Path $log -Pattern 'ALPIN_SC16_SESSION|ALPIN_LEGACY integrator' -Quiet)){throw "Unexpected SC16 worker, see $log"}
         Write-Output 'ALPIN_SMOKE_OK'

@@ -205,6 +205,10 @@ void AAlpinRacer::BeginPlay(){
         SetActorTickEnabled(false);FPlatformMisc::RequestExit(false);return;
     }
     BuildRacers();
+    if(RacingMode::Remaster()&&(!Athlete||RaceSkis.Num()!=4||RacePoles.Num()!=2||Motions.Num()!=10)){
+        UE_LOG(LogTemp,Error,TEXT("Incomplete 2027 racer, animations or equipment"));
+        SetActorTickEnabled(false);FPlatformMisc::RequestExit(false);return;
+    }
     if(RacingMode::Legacy()&&(!Athlete||RaceSkis.Num()!=4||Motions.Num()!=10)){
         UE_LOG(LogTemp,Error,TEXT("Missing isolated legacy rider or equipment"));
         SetActorTickEnabled(false);FPlatformMisc::RequestExit(false);return;
@@ -241,7 +245,9 @@ void AAlpinRacer::BeginPlay(){
     NearCam=Shot==1;
     if(Smoke&&RacingMode::SourceOnly()){
         TInlineComponentArray<UProceduralMeshComponent*> Terrain(this);
-        bool Valid=Box&&Ball&&Tube&&BaseMaterial&&Body.Num()==58&&!Athlete&&RaceSkis.IsEmpty()
+        const bool Remaster=RacingMode::Remaster();
+        bool Valid=Box&&Ball&&Tube&&BaseMaterial&&Body.Num()==58
+            &&(Remaster?Athlete&&Athlete->GetNumMaterials()==13&&Athlete->GetNumBones()==55:!Athlete&&RaceSkis.IsEmpty())
             &&!ReferenceFrames.empty()&&Terrain.Num()>0;
         for(auto* Mesh:Terrain){
             if(Mesh==SkiTracksMesh.Get())continue; // Empty until the first turn.
@@ -249,14 +255,22 @@ void AAlpinRacer::BeginPlay(){
             Valid=Valid&&Section&&Section->ProcIndexBuffer.Num()>=3&&Mesh->GetMaterial(0);
         }
         if(Valid){
+            FSkiChecks SkiChecks;
             for(const auto Index:{size_t(0),ReferenceFrames.size()/2,ReferenceFrames.size()-1}){
                 PlaceRacer(0,&ReferenceFrames[Index]);
+                if(Remaster){
+                    Valid=Valid&&Athlete->IsVisible()&&Athlete->GetComponentTransform().IsValid();
+                    for(const auto& Ski:RaceSkis)Valid=Valid&&Ski->GetStaticMesh();
+                    for(const auto& Pole:RacePoles)Valid=Valid&&Pole->GetStaticMesh()&&Pole->IsVisible();
+                    SkiChecks.Sample(Athlete,ReferenceFrames[Index],RaceSkis[0],RaceSkis[1]);
+                }
                 for(int32 I=0;I<29;++I){
                     const auto* Part=Body[I].Get();
-                    Valid=Valid&&Part->IsVisible()&&Part->GetStaticMesh()&&Part->GetMaterial(0)
+                    Valid=Valid&&(Part->IsVisible()!=Remaster)&&Part->GetStaticMesh()&&Part->GetMaterial(0)
                         &&Part->GetComponentTransform().IsValid();
                 }
             }
+            if(Remaster)Valid=SkiChecks.Valid()&&Valid;
         }
         if(Valid){
             const auto& End=ReferenceFrames.back();

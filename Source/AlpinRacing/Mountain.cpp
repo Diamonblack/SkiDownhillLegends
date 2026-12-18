@@ -842,9 +842,11 @@ void AAlpinRacer::BuildMountain(){
 }
 
 void AAlpinRacer::BuildRacers(){
-    if(!RacingMode::SourceOnly())Athlete=CreateRacerVisual(this,Motions);
-    auto* Equipment=RacingMode::SourceOnly()?nullptr:LoadRaceSki();
-    auto* PoleMesh=RacingMode::Legacy()||RacingMode::SourceOnly()?nullptr:LoadRacePole();
+    // A generated course can still use the animated 2027 racer and equipment.
+    const bool Model=!RacingMode::SourceOnly()||RacingMode::Remaster();
+    if(Model)Athlete=CreateRacerVisual(this,Motions);
+    auto* Equipment=Model?LoadRaceSki():nullptr;
+    auto* PoleMesh=RacingMode::Legacy()||!Model?nullptr:LoadRacePole();
     UE_LOG(LogTemp,Display,TEXT("ALPIN_SKIS mesh=%s slots=%d"),*GetNameSafe(Equipment),
         Equipment?Equipment->GetStaticMaterials().Num():0);
     if(PoleMesh)for(int32 Side=0;Side<2;++Side){
@@ -895,7 +897,7 @@ void AAlpinRacer::BuildRacers(){
     }
 
     if(RacingMode::SourceOnly()){
-        SonnenjochArt::RacingKit(this,Body,[this](FColor Tint){return ColorMaterial(Tint);});
+        if(!Athlete)SonnenjochArt::RacingKit(this,Body,[this](FColor Tint){return ColorMaterial(Tint);});
         SkiTracksMesh=NewObject<UProceduralMeshComponent>(this);
         SkiTracksMesh->SetupAttachment(GetRootComponent());
         SkiTracksMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);

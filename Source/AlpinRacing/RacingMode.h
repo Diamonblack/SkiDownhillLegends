@@ -9,6 +9,10 @@ inline bool SourceOnly(){
     static const bool Selected=FParse::Param(FCommandLine::Get(),TEXT("AlpinSourceOnly"));
     return Selected;
 }
+inline bool Remaster(){
+    static const bool Selected=FParse::Param(FCommandLine::Get(),TEXT("AlpinRemaster"));
+    return Selected;
+}
 inline bool Legacy(){
     static const bool Selected=[](){
         FString Mode;
