@@ -244,6 +244,7 @@ void AAlpinRacer::BeginPlay(){
         bool Valid=Box&&Ball&&Tube&&BaseMaterial&&Body.Num()==58&&!Athlete&&RaceSkis.IsEmpty()
             &&!ReferenceFrames.empty()&&Terrain.Num()>0;
         for(auto* Mesh:Terrain){
+            if(Mesh==SkiTracksMesh.Get())continue; // Empty until the first turn.
             const auto* Section=Mesh->GetProcMeshSection(0);
             Valid=Valid&&Section&&Section->ProcIndexBuffer.Num()>=3&&Mesh->GetMaterial(0);
         }
@@ -651,10 +652,12 @@ void AAlpinRacer::Tick(float DeltaSeconds){
         (std::abs(Ghost[Shown.tick].y-Shown.y)+std::abs(Ghost[Shown.tick].x-Shown.x)>.55);
     PlaceRacer(1,Compare?&Ghost[Shown.tick]:nullptr);
     const double X=Shown.x,Y=Shown.y;
-    const double Back=NearCam?3.4:5.7;
+    const bool Alpine=RacingMode::SourceOnly()&&!alpin::Original;
+    const double Back=Alpine?(NearCam?3.88:5.15):(NearCam?3.4:5.7);
     const double Forward=alpin::Original?std::cos(Shown.yaw):1.;
     const double CamX=X-Back*Forward,CamY=Y-Back*std::sin(Shown.yaw)*(alpin::Original?1.:.77);
     double CamZ=FMath::Max(Shown.z+2.35,alpin::height(CamX,CamY)+(NearCam?1.36:2.08));
+    if(Alpine)CamZ=FMath::Max(Shown.z+1.79,alpin::height(CamX,CamY)+(NearCam?1.24:1.61));
     // Phase 4 Camera Feel: deterministic subtle carving roll + icy high-speed micro-tremor + landing dip
     const double SpeedKmh=Shown.measuredSpeed()*3.6;
     const double ChatterFac=Shown.grounded?alpin::clamp((SpeedKmh-92.)/50.,0.,1.):0.;
@@ -665,14 +668,14 @@ void AAlpinRacer::Tick(float DeltaSeconds){
     const double LookX=X+7*Forward,LookY=Y+std::sin(Shown.yaw)*(alpin::Original?7.:6.5);
     const double Surface=alpin::height(LookX,LookY);
     const double LookZ=alpin::Original&&Surface< -90000.?Shown.z:Surface;
-    const FVector Aim(LookX*100,LookY*100,100*(LookZ+1.12+Shown.clearance()*.59));
+    const FVector Aim(LookX*100,LookY*100,100*(LookZ+(Alpine?(NearCam?1.96:2.17):1.12)+Shown.clearance()*.59));
     FRotator CamRot=(Aim-Cam).Rotation();
     const double CarveRoll=alpin::clamp(Shown.steer*3.6,-3.8,3.8)*(Shown.grounded?1.:0.35);
     const double MicroRoll=0.18*ChatterFac*std::cos(Shown.x*7.1);
     CamRot.Roll+=float(CarveRoll+MicroRoll);
     Camera->SetWorldLocationAndRotation(Cam,CamRot);
     const float SpeedBoost=FMath::Clamp(float((SpeedKmh-105.)/45.),0.f,1.f)*2.8f;
-    Camera->SetFieldOfView((NearCam?76.f:84.f)+float(Shown.speed)*.27f+SpeedBoost);
+    Camera->SetFieldOfView((Alpine?(NearCam?72.f:77.f):(NearCam?76.f:84.f))+float(Shown.speed)*.27f+SpeedBoost);
     if(Shot>=2)TVCamera();
     if(CaptureRun){
         static const bool InspectBindings=FParse::Param(FCommandLine::Get(),TEXT("AlpinSkiCam"));

@@ -2,7 +2,7 @@
 
 **Every hundredth counts.** Downhill ski racing for Windows, built in C++ with Unreal Engine 5.9.
 
-![The view from above the blue gate on Sonnenjoch, with the next turns winding through the trees](screenshots/sonnenjoch.png)
+![Skier 27 on Sonnenjoch with snow-covered firs and the mountain skyline ahead](screenshots/sonnenjoch.png)
 
 [Race from source](#race-from-source) · [Controls](#controls) · [Deutsch](#deutsch) · [Give feedback](https://github.com/Diamonblack/ski-downhill-legends/issues/new)
 
@@ -12,11 +12,13 @@ We used to spend whole evenings on one *Ski Challenge* course, chasing a hundred
 
 Our training pilot cleared all **20 gates on Sonnenjoch** in **1:11.195**. Try beating that time with the default setup. Start the turn a little earlier on your second run, then check your exit speed in the replay.
 
-| ![Chase camera following the skier through a red gate](screenshots/line.png) | ![TV replay showing a 20 metre jump and a speed of 88.4 km/h](screenshots/replay.png) |
+| ![Skier 27 airborne above the blue gate with a cable lift crossing the valley](screenshots/line.png) | ![TV replay with the race clock, speed and gate count](screenshots/replay.png) |
 |:---:|:---:|
-| **Chase camera** · Line up the next gate | **TV replay** · Check your landing |
+| **Chase camera** · Over the crest | **TV replay** · Check your speed |
 
-These in-game shots show the procedural skier, skis and terrain on Sonnenjoch in Modern mode. We paused a reference run for the captures and hid the HUD in two shots. The race simulation runs at 100 Hz and records your inputs for replay.
+Look for the red gondolas above the course. Follow the tracks behind your skis and watch where they break as you leave the snow. The simulation records your inputs at 100 Hz so you can replay each turn.
+
+*Captured in Unreal Engine on Sonnenjoch in Modern mode. Two shots have the HUD hidden. The mountain ridges, trees, lifts and race kit are generated in C++.*
 
 ## Race from source
 
@@ -26,10 +28,12 @@ From the repository root, open PowerShell and set the path to your engine instal
 
 ```powershell
 $engine = 'C:\Program Files\Epic Games\UE_5.9'
-.\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Sonnenjoch -Run
+.\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Sonnenjoch -Procedural -Run
 ```
 
-Press **Enter** at the start gate. To watch a reference run first, try **Saslong**. Press **Enter** during the replay to take your own run from the top.
+Press **Enter** at the start gate. A fresh checkout uses the procedural graphics automatically. The `-Procedural` flag selects the same look if you also have local game assets installed.
+
+To watch a reference run first, try **Saslong**. Press **Enter** during the replay to take your own run from the top.
 
 ```powershell
 .\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Saslong -Demo

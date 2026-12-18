@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$EngineRoot = 'E:\Epic Games\UE_5.9', [switch]$Run, [switch]$Smoke, [switch]$Demo,
+param([string]$EngineRoot = 'E:\Epic Games\UE_5.9', [switch]$Run, [switch]$Smoke, [switch]$Demo, [switch]$Procedural,
     [ValidateSet('Sonnenjoch','Saslong','SaslongSprint','Stelvio','Beaver26','Streif','Lauberhorn','LauberhornKurz','Saslong24','Stelvio24','Streif25','Beaver25','LaVolata','LaVolata1',
         'SC16Gro','SC16Bor','SC16Bcr','SC16Kiz','SC16Wen','SC16Gar','SC16Mor','SC16Soc','SC16Schl','SC16Vdi')]
     [string]$Piste='Sonnenjoch', [switch]$SC16TrackOnly, [switch]$SC16ImpactTest,
@@ -21,8 +21,9 @@ if($RacingMode -eq 'Legacy' -and $Rider -eq 'Alpin'){
 }
 Write-Output "ALPIN_START mode=$RacingMode course=$Piste rider=$Rider"
 $skiOptions=' -SkiWeather='+$Weather+' -RacingMode='+$RacingMode
-$sourceOnly = $Piste -notlike 'SC16*' -and !(Test-Path "$PSScriptRoot\Content\AlpinKit") -and
-    !(Test-Path "$PSScriptRoot\Content\SC16Rider") -and !(Test-Path "$PSScriptRoot\Content\SC16Equipment")
+if($Procedural -and $Piste -like 'SC16*'){throw 'Procedural scenery requires a built-in Modern course.'}
+$sourceOnly = $Procedural -or ($Piste -notlike 'SC16*' -and !(Test-Path "$PSScriptRoot\Content\AlpinKit") -and
+    !(Test-Path "$PSScriptRoot\Content\SC16Rider") -and !(Test-Path "$PSScriptRoot\Content\SC16Equipment"))
 if($sourceOnly){
     Write-Output 'Using procedural scenery and rider (source checkout).'
     $skiOptions+=' -AlpinSourceOnly'
