@@ -1,27 +1,69 @@
-# SKI **DOWNHILL LEGENDS**
+# SKI DOWNHILL LEGENDS
 
-*Every hundredth counts.*
+**Every hundredth counts.** Downhill ski racing for Windows, built in C++ with Unreal Engine 5.9.
 
-When the original *Ski Challenge* was discontinued on PC, we missed the thrill of racing the same course again and again to shave a hundredth of a second off our best time. We kept looking for a PC successor that captured that feeling with modern visuals and physics. We still haven't found one, so we started building **Ski Downhill Legends**.
+![The view from above the blue gate on Sonnenjoch, with the next turns winding through the trees](screenshots/sonnenjoch.png)
 
-## About the project
+[Race from source](#race-from-source) · [Controls](#controls) · [Deutsch](#deutsch) · [Give feedback](https://github.com/Diamonblack/ski-downhill-legends/issues/new)
 
-Ski Downhill Legends is a downhill ski racing prototype for Windows built with Unreal Engine 5.9 and C++. The source includes the race simulation, course profiles and procedural mountain generation.
+We used to spend whole evenings on one *Ski Challenge* course, chasing a hundredth of a second. When the original PC game ended, we missed that feeling. So we started building **Ski Downhill Legends**.
 
-## Run a race from source
+## Can you beat 1:11.195?
 
-Install Unreal Engine 5.9 and Visual Studio with the Game development with C++ workload. In PowerShell, set the path to your engine installation and run these commands from the repository root.
+Our training pilot cleared all **20 gates on Sonnenjoch** in **1:11.195**. Try beating that time with the default setup. Start the turn a little earlier on your second run, then check your exit speed in the replay.
+
+| ![Chase camera following the skier through a red gate](screenshots/line.png) | ![TV replay showing a 20 metre jump and a speed of 88.4 km/h](screenshots/replay.png) |
+|:---:|:---:|
+| **Chase camera** · Line up the next gate | **TV replay** · Check your landing |
+
+These in-game shots show the procedural skier, skis and terrain on Sonnenjoch in Modern mode. We paused a reference run for the captures and hid the HUD in two shots. The race simulation runs at 100 Hz and records your inputs for replay.
+
+## Race from source
+
+This is a playable **Windows prototype**. You need **Unreal Engine 5.9** and **Visual Studio** with the **Game development with C++** workload. There is no standalone installer yet.
+
+From the repository root, open PowerShell and set the path to your engine installation.
 
 ```powershell
 $engine = 'C:\Program Files\Epic Games\UE_5.9'
-.\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Saslong -Smoke
+.\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Sonnenjoch -Run
+```
+
+Press **Enter** at the start gate. To watch a reference run first, try **Saslong**. Press **Enter** during the replay to take your own run from the top.
+
+```powershell
 .\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Saslong -Demo
 ```
 
-The first command builds the editor target and runs a headless race. Look for `ALPIN_SMOKE_OK`. The second opens the replay. Press **Enter** to race, steer with **A/D** or the arrow keys, tuck with **W** and brake with **S**. Use `-Run` in place of `-Demo` to start at the gate.
+<details>
+<summary>Check the build without opening a game window</summary>
 
-On a fresh checkout the script selects a procedural rider, skis and terrain using Unreal's built-in shapes and materials. The training pilot generates the reference run in memory and checks it by replaying the inputs. No saved races or downloaded game content are required for this mode.
+```powershell
+.\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Saslong -Smoke
+```
 
-## Scope of this release
+Look for `ALPIN_SMOKE_OK`. The training pilot drives a run, then the simulation replays the recorded inputs to verify the result.
 
-The Unreal project and module are named AlpinRacing. The repository excludes the local Content library, imported tracks, research files, import tools and Cup server. SC16 courses and Legacy mode require separate local files. The public build supports offline racing on the built-in Modern courses.
+</details>
+
+## Controls
+
+| On the piste | Key | Replay and camera | Key |
+|---|---|---|---|
+| Start / restart | `Enter` / `R` | Replay your run | `V` |
+| Steer | `A` `D` or `←` `→` | Cycle cameras | `C` |
+| Tuck / brake | `W` / `S` | Toggle quarter speed | `Y` |
+| Toggle ghost | `G` | Seek to the next jump | `J` |
+| Pause / resume | `P` | Toggle TV graphics | `H` |
+
+## Deutsch
+
+**Jede Hundertstel zählt.** Wir haben früher ganze Abende damit verbracht, bei *Ski Challenge* die schnellste Linie zu finden. Dieses Gefühl wollen wir mit Ski Downhill Legends zurück auf den PC bringen.
+
+Schaffst du die **20 Tore am Sonnenjoch in weniger als 1:11,195**? So lange hat unser Trainingsfahrer mit den Standardeinstellungen gebraucht. [So startest du das Rennen unter Windows.](#race-from-source) Drücke **Enter**, steuere mit **A/D**, geh mit **W** in die Hocke und bremse mit **S**. Mit **V** siehst du deinen Lauf noch einmal. Wechsle mit **C** die Kamera und prüfe mit **Y** in Zeitlupe, wo du Tempo verloren hast.
+
+## Project scope
+
+The public build supports offline racing on the built-in Modern courses. The project and module are named `AlpinRacing`. A fresh checkout builds the scenery and skier using Unreal's built-in shapes and materials. The local content library, imported tracks, research files, import tools and Cup server are excluded. Legacy mode and SC16 tracks require separate local files.
+
+**How did your run go?** [Share your time or tell us which gate gave you trouble](https://github.com/Diamonblack/ski-downhill-legends/issues/new). Include the course, camera angle and what happened so we can replay the same section.
