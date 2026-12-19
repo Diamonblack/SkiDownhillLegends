@@ -29,3 +29,15 @@ Geo/FIS/*.txt
 !/Remaster2027/Shared.zip
 !/Remaster2027/Sport.zip
 !/Remaster2027/Woman.zip
+
+# Windows menu sources and artwork. Compiled executables stay local.
+!/Launcher/
+/Launcher/*
+!/Launcher/Menu.cs
+!/Launcher/Menu.xaml
+!/Launcher/Check.cs
+!/Launcher/Build.ps1
+!/Launcher/Alpine.ico
+!/Launcher/Downhill.png
+!/LICENSE.md
+!/NOTICE.md

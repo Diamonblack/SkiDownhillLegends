@@ -11,10 +11,18 @@
   <a href="#race-tv">Race TV</a> &nbsp; · &nbsp;
   <a href="#controls">Controls</a> &nbsp; · &nbsp;
   <a href="#deutsch">Deutsch</a> &nbsp; · &nbsp;
-  <a href="https://github.com/Diamonblack/ski-downhill-legends/issues/new">Share your time</a>
+  <a href="https://github.com/Diamonblack/SkiDownhillLegends/issues/new">Share your time</a>
 </p>
 
 ![Classic racer number 1 carving below the red gondolas on Sonnenjoch](screenshots/sonnenjoch.png)
+
+## Join the project
+
+[Windows downloads](https://github.com/Diamonblack/SkiDownhillLegends/releases) · [Report a bug or idea](https://github.com/Diamonblack/SkiDownhillLegends/issues/new/choose) · [Starter tasks](https://github.com/Diamonblack/SkiDownhillLegends/labels/good%20first%20issue) · [Contribution guide](CONTRIBUTING.md)
+
+Playtest a course, help improve the German race menu or compare two replays. English and German are welcome. Read the [license](../LICENSE.md) and [asset notices](../NOTICE.md) before reusing material.
+
+![Windows race menu with the Saslong course selected](screenshots/menu.png)
 
 ## Can you beat 1:11.195?
 
@@ -42,7 +50,7 @@ We used to spend whole evenings on one *Ski Challenge* course, chasing a hundred
 
 This is a playable **Windows prototype**. You need **Unreal Engine 5.9** and **Visual Studio** with the **Game development with C++** workload. There is no standalone installer yet.
 
-1. [Download the source ZIP](https://github.com/Diamonblack/ski-downhill-legends/archive/refs/heads/main.zip) and extract it, or clone this repository.
+1. [Download the source ZIP](https://github.com/Diamonblack/SkiDownhillLegends/archive/refs/heads/main.zip) and extract it, or clone this repository.
 2. Open PowerShell in the folder containing `Build-Unreal.ps1`. Set `$engine` to your Unreal installation and run the commands below.
 3. Press **Enter** at the start gate. Use **A** and **D** to steer, **W** to tuck and **S** to brake.
 
@@ -50,6 +58,8 @@ This is a playable **Windows prototype**. You need **Unreal Engine 5.9** and **V
 $engine = 'C:\Program Files\Epic Games\UE_5.9'
 .\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Sonnenjoch -Procedural -Run
 ```
+
+**Windows race menu** · With the same prerequisites, run `.\Launcher\Build.ps1` in PowerShell and double-click **Ski Downhill Legends.exe** in the project folder. Use **F1** for controls and **F11** for fullscreen. If Unreal is installed in a custom folder, set the environment variable `UE_5_9_ROOT` to that folder before launching. The menu is in German.
 
 **Choose your racer** &nbsp; · &nbsp; Classic starts with bib **1** by default. Add `-Rider Sport` or `-Rider Woman` to the launch command to switch racers.
 
@@ -99,6 +109,8 @@ The Unreal project and module are named `AlpinRacing`. Imported tracks, the rest
 
 ## Deutsch
 
+[Windows-Downloads](https://github.com/Diamonblack/SkiDownhillLegends/releases) · [Fehler und Ideen melden](https://github.com/Diamonblack/SkiDownhillLegends/issues/new/choose) · [Mitentwickeln](CONTRIBUTING.md)
+
 **Jede Hundertstel zählt.** Früher haben wir bei *Ski Challenge* ganze Abende damit verbracht, die schnellste Linie zu finden. Dieses Gefühl wollen wir mit Ski Downhill Legends zurück auf den PC bringen.
 
 Schaffst du die **20 Tore am Sonnenjoch in weniger als 1:11,195**? Das ist die Zeit unseres Trainingsfahrers mit den Standardeinstellungen.
@@ -112,6 +124,6 @@ Schaffst du die **20 Tore am Sonnenjoch in weniger als 1:11,195**? Das ist die Z
 
 <p align="center">
   <strong>How did your run go?</strong><br>
-  <a href="https://github.com/Diamonblack/ski-downhill-legends/issues/new">Post your time or tell us which gate gave you trouble</a>
+  <a href="https://github.com/Diamonblack/SkiDownhillLegends/issues/new">Post your time or tell us which gate gave you trouble</a>
   &nbsp; · &nbsp; <a href="#race-from-source">Back to the start</a>
 </p>
