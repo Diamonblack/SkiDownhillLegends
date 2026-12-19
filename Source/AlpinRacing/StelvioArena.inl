@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "ProceduralMeshComponent.h"
+#include "Components/TextRenderComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
 
@@ -43,155 +44,111 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
         Group(Color,Cube)->AddInstance(FTransform(Rotation,Mid,FVector(Delta.Size()/100.,Width,Depth)));
     };
 
+    // Each batch covers one side of the finish. Vertex colour keeps every coat,
+    // glove and scarf in the same draw without a material per colour.
     struct FCrowdMesh {
-        FColor Color;
-        TArray<FVector> Positions;
-        TArray<FVector> Normals;
-        TArray<FVector2D> UVs;
+        TArray<FVector> Positions,Normals;
         TArray<FLinearColor> Colors;
         TArray<int32> Indices;
     };
-    TArray<FCrowdMesh> CrowdMeshes;
-    auto CrowdMesh = [&](FColor Color) -> FCrowdMesh& {
-        for (FCrowdMesh& Mesh : CrowdMeshes) if (Mesh.Color == Color) return Mesh;
-        CrowdMeshes.AddDefaulted_GetRef().Color = Color;
-        return CrowdMeshes.Last();
-    };
-    auto CrowdVertex = [](FCrowdMesh& Mesh,const FVector& P,const FVector& N) {
-        const int32 Index=Mesh.Positions.Add(P);
-        Mesh.Normals.Add(N.GetSafeNormal());
-        Mesh.UVs.Add(FVector2D::ZeroVector);
-        Mesh.Colors.Add(FLinearColor::White);
-        return Index;
-    };
-    auto CrowdTriangle = [&](FCrowdMesh& Mesh,int32 A,int32 B,int32 C) {
-        Mesh.Indices.Append({A,B,C});
-    };
-    auto PersonPoint = [](double X,double D,double BaseZ,double Yaw,const FVector& Local) {
-        const double Angle=FMath::DegreesToRadians(Yaw),C=std::cos(Angle),S=std::sin(Angle);
-        return FVector((X+Local.X*C-Local.Y*S)*100.,(D+Local.X*S+Local.Y*C)*100.,(BaseZ+Local.Z)*100.);
-    };
-    auto AddPersonEllipsoid = [&](FColor Color,double X,double D,double BaseZ,double Yaw,
-                                   const FVector& Center,const FVector& Radius,int32 Sides=6) {
-        FCrowdMesh& Mesh=CrowdMesh(Color);
-        constexpr int32 Latitudes=3;
-        const int32 Top=CrowdVertex(Mesh,PersonPoint(X,D,BaseZ,Yaw,Center+FVector(0,0,Radius.Z)),FVector(0,0,1));
-        TArray<TArray<int32>> Rings; Rings.SetNum(Latitudes);
-        for(int32 Lat=0;Lat<Latitudes;++Lat){
-            const double Phi=UE_DOUBLE_PI*(Lat+1.)/(Latitudes+1.);
-            Rings[Lat].Reserve(Sides);
-            for(int32 Side=0;Side<Sides;++Side){
-                const double Theta=2.*UE_DOUBLE_PI*Side/Sides;
-                const FVector Unit(std::sin(Phi)*std::cos(Theta),std::sin(Phi)*std::sin(Theta),std::cos(Phi));
-                const FVector Normal(Unit.X/Radius.X,Unit.Y/Radius.Y,Unit.Z/Radius.Z);
-                Rings[Lat].Add(CrowdVertex(Mesh,PersonPoint(X,D,BaseZ,Yaw,Center+Unit*Radius),Normal));
-            }
-        }
-        const int32 Bottom=CrowdVertex(Mesh,PersonPoint(X,D,BaseZ,Yaw,Center-FVector(0,0,Radius.Z)),FVector(0,0,-1));
-        for(int32 Side=0;Side<Sides;++Side) CrowdTriangle(Mesh,Top,Rings[0][Side],Rings[0][(Side+1)%Sides]);
-        for(int32 Lat=0;Lat<Latitudes-1;++Lat) for(int32 Side=0;Side<Sides;++Side){
-            const int32 A=Rings[Lat][Side],B=Rings[Lat][(Side+1)%Sides];
-            const int32 C=Rings[Lat+1][(Side+1)%Sides],D0=Rings[Lat+1][Side];
-            CrowdTriangle(Mesh,A,B,C); CrowdTriangle(Mesh,A,C,D0);
-        }
-        for(int32 Side=0;Side<Sides;++Side) CrowdTriangle(Mesh,Rings.Last()[(Side+1)%Sides],Rings.Last()[Side],Bottom);
-    };
-    auto AddPersonLimb = [&](FColor Color,double X,double D,double BaseZ,double Yaw,
-                              const FVector& A,const FVector& B,double Radius,int32 Sides=6) {
-        FCrowdMesh& Mesh=CrowdMesh(Color);
-        const FVector Axis=(B-A).GetSafeNormal();
-        FVector U,V; Axis.FindBestAxisVectors(U,V);
-        const double Length=(B-A).Size();
-        const double RingT[]={.04,.18,.50,.82,.96};
-        const double RingR[]={.42,.84,1.,.84,.42};
-        TArray<TArray<int32>> Rings; Rings.SetNum(UE_ARRAY_COUNT(RingT));
-        for(int32 Ring=0;Ring<UE_ARRAY_COUNT(RingT);++Ring){
-            Rings[Ring].Reserve(Sides);
-            for(int32 Side=0;Side<Sides;++Side){
-                const double Angle=2.*UE_DOUBLE_PI*Side/Sides;
-                const FVector Radial=(U*std::cos(Angle)+V*std::sin(Angle)).GetSafeNormal();
-                const FVector P=A+Axis*(Length*RingT[Ring])+Radial*(Radius*RingR[Ring]);
-                const FVector Normal=(Radial-Axis*((RingR[Ring+1<UE_ARRAY_COUNT(RingR)?Ring+1:Ring-1]-RingR[Ring?Ring-1:0])/.16)).GetSafeNormal();
-                Rings[Ring].Add(CrowdVertex(Mesh,PersonPoint(X,D,BaseZ,Yaw,P),Normal));
-            }
-        }
-        for(int32 Ring=0;Ring<UE_ARRAY_COUNT(RingT)-1;++Ring) for(int32 Side=0;Side<Sides;++Side){
-            const int32 A0=Rings[Ring][Side],B0=Rings[Ring][(Side+1)%Sides];
-            const int32 C0=Rings[Ring+1][(Side+1)%Sides],D0=Rings[Ring+1][Side];
-            CrowdTriangle(Mesh,A0,B0,C0); CrowdTriangle(Mesh,A0,C0,D0);
-        }
-    };
-    auto AddPersonScarf = [&](FColor Color,double X,double D,double BaseZ,double Yaw,double Z,double MajorRadius,double TubeRadius) {
-        FCrowdMesh& Mesh=CrowdMesh(Color); constexpr int32 Major=7,Minor=4;
-        int32 Vtx[Major][Minor];
-        for(int32 A=0;A<Major;++A) for(int32 B=0;B<Minor;++B){
-            const double U=2.*UE_DOUBLE_PI*A/Major,V=2.*UE_DOUBLE_PI*B/Minor;
-            const double Ring=MajorRadius+TubeRadius*std::cos(V);
-            const FVector Local(Ring*std::cos(U),Ring*std::sin(U),Z+TubeRadius*std::sin(V));
-            const FVector Normal(std::cos(V)*std::cos(U),std::cos(V)*std::sin(U),std::sin(V));
-            Vtx[A][B]=CrowdVertex(Mesh,PersonPoint(X,D,BaseZ,Yaw,Local),Normal);
-        }
-        for(int32 A=0;A<Major;++A) for(int32 B=0;B<Minor;++B){
-            const int32 A0=Vtx[A][B],B0=Vtx[(A+1)%Major][B],C0=Vtx[(A+1)%Major][(B+1)%Minor],D0=Vtx[A][(B+1)%Minor];
-            CrowdTriangle(Mesh,A0,B0,C0); CrowdTriangle(Mesh,A0,C0,D0);
-        }
-    };
+    FCrowdMesh CrowdMeshes[2];
+    FRandomStream Wardrobe(33811);
     auto AddSpectator = [&](double X,double D,double BaseZ,double Yaw,FColor Jacket,FColor Scarf,FColor Hat,
                             double Scale,int32 Pose,bool Seated) {
-        D+=Centre(X); // Convert the lateral offset once for the whole spectator.
-        constexpr double Body=0.;
-        // Natural winter coat silhouette, tapering at the waist and shoulders.
-        FCrowdMesh& Coat=CrowdMesh(Jacket); constexpr int32 Around=8;
-        const double Zs[]={.70,.82,1.06,1.30,1.42};
-        const double Rx[]={.12,.18,.23,.21,.17};
-        const double Ry[]={.11,.15,.17,.15,.12};
-        TArray<TArray<int32>> Rings; Rings.SetNum(UE_ARRAY_COUNT(Zs));
-        for(int32 Ring=0;Ring<UE_ARRAY_COUNT(Zs);++Ring) for(int32 Side=0;Side<Around;++Side){
-            const double Angle=2.*UE_DOUBLE_PI*Side/Around;
-            const FVector P(Body+Rx[Ring]*Scale*std::cos(Angle),Ry[Ring]*Scale*std::sin(Angle),Zs[Ring]*Scale);
-            const FVector Normal(std::cos(Angle),std::sin(Angle),.12);
-            Rings[Ring].Add(CrowdVertex(Coat,PersonPoint(X,D,BaseZ,Yaw,P),Normal));
-        }
-        for(int32 Ring=0;Ring<UE_ARRAY_COUNT(Zs)-1;++Ring) for(int32 Side=0;Side<Around;++Side){
-            const int32 A=Rings[Ring][Side],B=Rings[Ring][(Side+1)%Around],C=Rings[Ring+1][(Side+1)%Around],D0=Rings[Ring+1][Side];
-            CrowdTriangle(Coat,A,B,C); CrowdTriangle(Coat,A,C,D0);
-        }
-        // Head, neck scarf, and a mix of hats and hoods.
-        AddPersonEllipsoid(FColor(25,29,31),X,D,BaseZ,Yaw,FVector(Body,0.,1.57*Scale),FVector(.105,.105,.07)*Scale);
-        AddPersonEllipsoid(FColor(205,158,119),X,D,BaseZ,Yaw,FVector(Body,0.,1.70*Scale),FVector(.105,.10,.135)*Scale);
-        AddPersonScarf(Scarf,X,D,BaseZ,Yaw,1.46*Scale,.125*Scale,.035*Scale);
-        if(Pose%3!=0) AddPersonEllipsoid(Hat,X,D,BaseZ,Yaw,FVector(Body,0.,1.79*Scale),FVector(.13,.12,.075)*Scale);
-        // Legs bend at the knee for seated viewers and use rounded low-poly cuffs.
-        for(int32 Side:{-1,1}){
-            const double SX=Side*.105*Scale;
-            if(Seated){
-                const FVector Hip(Body+SX,0.,.78*Scale),Knee(Body+SX,.28*Scale,.43*Scale),Ankle(Body+SX,.37*Scale,.08*Scale);
-                AddPersonLimb(FColor(25,29,34),X,D,BaseZ,Yaw,Hip,Knee,.072*Scale);
-                AddPersonLimb(FColor(25,29,34),X,D,BaseZ,Yaw,Knee,Ankle,.06*Scale);
-                AddPersonEllipsoid(FColor(25,29,34),X,D,BaseZ,Yaw,Ankle+FVector(0,.075*Scale,0),FVector(.085,.15,.045)*Scale);
-            }else{
-                const FVector Hip(Body+SX,0.,.78*Scale),Knee(Body+SX,0.,.43*Scale),Ankle(Body+SX,0.,.08*Scale);
-                AddPersonLimb(FColor(25,29,34),X,D,BaseZ,Yaw,Hip,Knee,.074*Scale);
-                AddPersonLimb(FColor(25,29,34),X,D,BaseZ,Yaw,Knee,Ankle,.058*Scale);
-                AddPersonEllipsoid(FColor(25,29,34),X,D,BaseZ,Yaw,Ankle+FVector(0,.055*Scale,0),FVector(.085,.14,.045)*Scale);
+        FCrowdMesh& Mesh=CrowdMeshes[D>0.?1:0];
+        const FQuat Facing=FRotator(0.,Yaw+Wardrobe.FRandRange(-23.f,23.f),0.).Quaternion();
+        const FVector Origin(X,Centre(X)+D,BaseZ);
+        const double Width=Wardrobe.FRandRange(.88f,1.15f);
+        const double Light=Wardrobe.FRandRange(.79f,1.05f);
+        // All pieces share the same pose and use overlapping rings at joint centres.
+        auto Vertex=[&](FVector P,FVector N,FColor Tint,double Shade=1.){
+            Mesh.Positions.Add((Origin+Facing.RotateVector(P)*Scale)*100.);
+            Mesh.Normals.Add(Facing.RotateVector(N.GetSafeNormal()));
+            auto Color=FLinearColor::FromSRGBColor(Tint)*float(Shade*Light);
+            Color.A=1.f;Mesh.Colors.Add(Color);
+        };
+        auto Join=[&](int32 A,int32 Count){
+            for(int32 I=0;I<Count;++I){
+                const int32 P=A+I,Q=A+(I+1)%Count;
+                Mesh.Indices.Append({P,P+Count,Q,Q,P+Count,Q+Count});
             }
-        }
-        // Relaxed, crossed, clapping, and cheering arm silhouettes.
-        const bool Cheer=Pose==1,ArmsUp=Pose==2;
-        for(int32 Side:{-1,1}){
-            const FVector Shoulder(Body+Side*.20*Scale,0.,1.31*Scale);
+        };
+        // Closed profiles, from the sole or lower hem towards the top.
+        struct FRing {double Level,Radius,Depth,Shade;};
+        auto Profile=[&](FVector CentrePoint,FColor Color,std::initializer_list<FRing> Rings,int32 Sides=8){
+            const int32 Start=Mesh.Positions.Num();
+            int32 Prev=-1;
+            for(const auto& Ring:Rings){
+                const int32 Here=Mesh.Positions.Num();
+                for(int32 I=0;I<Sides;++I){
+                    const double A=2.*UE_DOUBLE_PI*I/Sides,U=std::cos(A),V=std::sin(A);
+                    const double NZ=Prev==-1?-.55:(&Ring==Rings.end()-1?.68:0.);
+                    Vertex(CentrePoint+FVector(Ring.Radius*U,Ring.Depth*V,Ring.Level),FVector(U,V,NZ),Color,Ring.Shade);
+                }
+                if(Prev>=0)Join(Prev,Sides);
+                Prev=Here;
+            }
+            for(int32 I=1;I<Sides-1;++I)Mesh.Indices.Append({Start,Start+I,Start+I+1,Prev,Prev+I+1,Prev+I});
+        };
+        auto Sleeve=[&](FVector A,FVector B,double R,double EndR,FColor Tint){
+            const FVector Z=(B-A).GetSafeNormal();
+            const FVector U=FVector::CrossProduct(Z,FMath::Abs(Z.Z)>.85?FVector::ForwardVector:FVector::UpVector).GetSafeNormal();
+            const FVector V=FVector::CrossProduct(Z,U);
+            const int32 Start=Mesh.Positions.Num();
+            for(int32 J=0;J<4;++J){
+                const FVector Pivot=J==0?A-Z*(R*.60):J==1?A:J==2?B:B+Z*(EndR*.65);
+                const double Radius=J==0?R*.72:J==1?R:J==2?EndR:EndR*.72;
+                for(int32 K=0;K<6;++K){
+                    const double T=K*UE_DOUBLE_PI/3.;
+                    const FVector N=U*std::cos(T)+V*std::sin(T);
+                    Vertex(Pivot+N*Radius,N+Z*(J==0?-.44:J==3?.44:0.),Tint,J==0||J==3?.7:1.);
+                }
+                if(J>0)Join(Start+(J-1)*6,6);
+            }
+            for(int32 I=1;I<5;++I)Mesh.Indices.Append({Start,Start+I,Start+I+1,Start+18,Start+19+I,Start+18+I});
+        };
+        const FColor Glove(35,39,45),PantsTint=Wardrobe.FRand()<.34?FColor(56,65,83):FColor(39,44,51);
+        const FColor Skin[]={FColor(208,149,111),FColor(239,185,143),FColor(175,117,86),FColor(219,166,137)};
+        const double Shift=Seated?-.36:0.,Lean=Seated?.085:Wardrobe.FRandRange(-.03f,.06f);
+        const FVector Body(0.,Lean,Shift);
+        Profile(Body,Jacket,{{.70,.20*Width,.155,.60},{.75,.245*Width,.18,.91},{.94,.235*Width,.17,1.},
+            {.966,.23*Width,.16,.75},{.99,.242*Width,.177,1.},{1.19,.25*Width,.18,.96},
+            {1.32,.246*Width,.16,1.},{1.40,.17*Width,.135,.84},{1.44,.125,.11,.73}});
+        Profile(Body+FVector(0.,-.07,0.),Jacket,{{1.29,.135,.10,.55},{1.435,.189,.155,.88},{1.53,.145,.116,1.}});
+        Profile(Body,Scarf,{{1.38,.171,.16,.74},{1.46,.163,.158,1.},{1.50,.138,.14,.82}});
+        const FVector Head=Body+FVector(0,.035,0.);
+        Profile(Head,Skin[Wardrobe.RandRange(0,3)],{{1.455,.066,.087,.58},{1.53,.101,.117,.92},{1.63,.105,.106,1.},{1.69,.081,.072,.85}});
+        const FColor Beanie=Wardrobe.FRand()<.28?Glove:Hat;
+        Profile(Head,Beanie,{{1.61,.12,.128,.61},{1.67,.124,.125,1.},{1.73,.107,.113,.84},{1.79,.059,.058,1.}});
+        if(Wardrobe.FRand()<.27)Profile(Head,Scarf,{{1.77,.029,.03,.87},{1.81,.048,.048,1.},{1.85,.022,.021,1.}},6);
+        if(Wardrobe.FRand()<.64)Profile(Head+FVector(0,.083,0.),FColor(46,66,79),{{1.551,.108,.042,.65},{1.605,.115,.045,1.}},6);
+        for(int Side:{-1,1}){
+            const double SX=.112*Side;
+            const FVector Hip(SX,0.,.795+Shift),Knee(SX,Seated?.38:.032,.44);
+            const FVector Ankle(SX*1.14,Seated?.345:Side*.046,.115);
+            Sleeve(Hip,Knee,.108,.091,PantsTint);
+            Sleeve(Knee,Ankle,.093,.083,PantsTint);
+            Profile(Ankle+FVector(0.,.053,0.),Glove,{{-.122,.102,.164,.55},{-.045,.103,.155,.9},{.044,.086,.093,1.}},6);
+            const FVector Shoulder=Body+FVector(Side*.201*Width,0.,1.292);
             FVector Elbow,Hand;
-            if(ArmsUp){Elbow=FVector(Body+Side*.31*Scale,.01,1.55*Scale);Hand=FVector(Body+Side*.35*Scale,.01,1.82*Scale);}
-            else if(Cheer){Elbow=FVector(Body+Side*.31*Scale,.02,1.45*Scale);Hand=FVector(Body+Side*.49*Scale,.02,1.64*Scale);}
-            else if(Pose==3){Elbow=FVector(Body-Side*.04*Scale,.08,1.02*Scale);Hand=FVector(Body-Side*.11*Scale,.18,1.00*Scale);}
-            else {Elbow=FVector(Body+Side*.31*Scale,.03,.98*Scale);Hand=FVector(Body+Side*.32*Scale,.07,.78*Scale);}
-            AddPersonLimb(Jacket,X,D,BaseZ,Yaw,Shoulder,Elbow,.067*Scale);
-            AddPersonLimb(Jacket,X,D,BaseZ,Yaw,Elbow,Hand,.055*Scale);
-            AddPersonEllipsoid(FColor(21,27,31),X,D,BaseZ,Yaw,Hand,FVector(.065,.065,.07)*Scale,6);
+            const double Lift=Wardrobe.FRandRange(-.065f,.065f);
+            if(Pose==2||(Pose==1&&Side==1)){
+                Elbow=FVector(Side*.34,.075,1.535+Lift);Hand=FVector(Side*(.32+Lift),.18,1.83+Lift);
+            }else if(Pose==3){
+                Elbow=FVector(Side*.28,.14,1.07);Hand=FVector(Side*.055,.335,1.24+Lift);
+            }else{
+                Elbow=FVector(Side*.285,.044,1.025);Hand=FVector(Side*.213,.167,.82+Lift);
+            }
+            Elbow+=Body;Hand+=Body;
+            Sleeve(Shoulder,Elbow,.101,.087,Jacket);
+            Sleeve(Elbow,Hand,.088,.071,Jacket);
+            const FVector Fingers=(Hand-Elbow).GetSafeNormal();
+            Sleeve(Hand,Hand+Fingers*.098,.077,.064,Glove);
         }
     };
     const FColor Steel(55,60,64), Snow(237,244,249), Red(178,35,28), Blue(25,62,132);
-    const FColor Jackets[] = {FColor(242,152,29),FColor(212,43,32),FColor(38,133,168),Red,Blue,FColor(228,232,229)};
+    const FColor Jackets[] = {FColor(210,133,31),FColor(158,44,52),FColor(38,115,143),Red,Blue,FColor(210,214,220),
+        FColor(63,77,80),FColor(46,57,79),FColor(52,55,59),FColor(70,87,122),FColor(108,69,85),FColor(65,84,76)};
     const FColor Pants(26,30,34), Lens(47,94,121);
     FRandomStream Random(28122026);
 
@@ -209,24 +166,19 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
     }
     AddBox(Red,ArchX,0,Crown,0.,1.16,41.45,1.65);
     constexpr int Letters[][5]={{6,5,6,5,6},{7,5,5,5,7},{6,5,6,5,5},{17,27,21,17,17},{7,2,2,2,7},{7,5,5,5,7}};
-    double LetterD=-3.0;
-    for(int I=0;I<6;++I){
-        const int W=I==3?5:3;
-        for(int R=0;R<5;++R)for(int C=0;C<W;++C)
-            if(Letters[I][R]&(1<<(W-C-1)))AddBox(Snow,ArchX-.605,LetterD+C*.25,Crown,.5-R*.25,.07,.224,.225);
-        LetterD+=(W+1)*.25;
-    }
-    // Repeat the venue name on the camera side of the arch, mirrored across Y
-    // so it reads left-to-right when viewed from the opposite approach.
-    double BackCursor=3.0;
-    for(int I=0;I<6;++I){
-        const int Glyph=I;
-        const int W=Glyph==3?5:3;
-        const double GlyphStart=BackCursor-W*.25;
-        for(int R=0;R<5;++R)for(int C=0;C<W;++C)
-            if(Letters[Glyph][R]&(1<<C))
-                AddBox(Snow,ArchX+.605,GlyphStart-C*.25,Crown,.5-R*.25,.07,.224,.225);
-        BackCursor-=(W+1)*.25;
+    for(int Side:{-1,1}){
+        auto* Label=NewObject<UTextRenderComponent>(Owner);
+        Label->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Label->SetCanEverAffectNavigation(false);
+        Label->SetCastShadow(false);
+        Label->SetHorizontalAlignment(EHTA_Center);
+        Label->SetVerticalAlignment(EVRTA_TextCenter);
+        Label->SetWorldSize(164.f);
+        Label->SetXScale(1.30f);
+        Label->SetText(FText::FromString(TEXT("BORMIO")));
+        Label->SetTextRenderColor(Snow);
+        Label->SetRelativeLocationAndRotation(ArchPoint(0.,Crown)+FVector(Side*59.7,0.,0.),FRotator(0.,Side>0?0.:180.,0.));
+        Attach(Label);
     }
     int32 Spectators=0;
     // Separate grandstands occupy narrow side terraces, with fixed terrain anchors.
@@ -244,15 +196,15 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
             for (int Seat=0; Seat<48; ++Seat) {
                 if(Seat%16==0||Random.FRand()<.09f)continue;
                 const double X = End - 15.0 + Seat * .84 + Random.FRandRange(-.09f,.09f);
-                const double CrowdD = D + Side * 0.16;
-                const double Z = StandBase + Elevation + .66;
+                const double CrowdD = D + Side * Random.FRandRange(-.08f,.18f);
+                const double Z = StandBase + Elevation + .65;
                 const FColor Jacket = Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)];
                 const double Yaw = Side > 0 ? 180.0 : 0.0;
-                const bool Seated = Random.FRand() < .58f;
+                const bool Seated = Random.FRand() < .26f;
                 AddSpectator(X,CrowdD,Z,Yaw,Jacket,
                     Random.FRand()<.55f ? Jacket : Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)],
                     Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)],
-                    Random.FRandRange(.88f,1.06f),Random.RandRange(0,3),Seated);
+                    Random.FRandRange(.86f,1.075f),Random.FRand()<.56f?0:Random.RandRange(1,3),Seated);
                 ++Spectators;
             }
         }
@@ -299,9 +251,10 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
     // A compact group occupies the runout beyond the finish, leaving the central chute open.
     for (int Side : {-1,1}) {
         for (int Row=0; Row<3; ++Row) {
-            const double X=End+31.0+Row*3.0;
+            const double RowX=End+30.0+Row*1.35;
             for (int Seat=0; Seat<9; ++Seat) {
-                const double D=Side*(20.0+Seat*1.35);
+                const double X=RowX+Random.FRandRange(-.48f,.48f);
+                const double D=Side*(20.3+Seat*1.02+Random.FRandRange(-.25f,.25f));
                 const double Y=Centre(X)+D;
                 const double Base=Terrain(X,Y);
                 const FColor Jacket=Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)];
@@ -309,7 +262,7 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
                 AddSpectator(X,D,Base,Side>0?180.0:0.0,Jacket,
                     Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)],
                     Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)],
-                    Random.FRandRange(.9f,1.05f),Random.RandRange(0,3),Random.FRand()<.35f);
+                    Random.FRandRange(.9f,1.05f),Random.RandRange(0,3),false);
             }
         }
     }
@@ -338,6 +291,7 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
             if(Letters[I][R]&(1<<(W-C-1)))AddBox(Snow,BoardX-.41,BoardD+Start+C*.42,BoardBase,6.75-R*.49,.14,.37,.45);
         Start+=(W+1)*.42;
     }
+    auto* Fabric=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Alpine/M_Lodge.M_Lodge"),nullptr,LOAD_NoWarn);
     for (FCrowdMesh& Mesh : CrowdMeshes) {
         if (Mesh.Indices.IsEmpty()) continue;
         UProceduralMeshComponent* Component = NewObject<UProceduralMeshComponent>(Owner);
@@ -345,11 +299,12 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
         Component->SetCanEverAffectNavigation(false);
         Component->SetCastShadow(true);
         Component->bUseAsyncCooking = false;
-        Component->SetMaterial(0,Paint(Mesh.Color));
+        Component->SetMaterial(0,Fabric?Fabric:Paint(Blue));
+        Component->SetCullDistance(58000.f);
         Attach(Component);
         Component->CreateMeshSection_LinearColor(0,Mesh.Positions,Mesh.Indices,Mesh.Normals,
-            Mesh.UVs,Mesh.Colors,TArray<FProcMeshTangent>(),false,false);
+            TArray<FVector2D>(),Mesh.Colors,TArray<FProcMeshTangent>(),false,false);
     }
-    UE_LOG(LogTemp,Display,TEXT("ALPINE_ARENA stands=2 spectators=%d crowd_batches=%d towers=2"),Spectators,CrowdMeshes.Num());
+    UE_LOG(LogTemp,Display,TEXT("ALPINE_ARENA stands=2 spectators=%d crowd_batches=%d towers=2"),Spectators,int32(UE_ARRAY_COUNT(CrowdMeshes)));
 }
 }

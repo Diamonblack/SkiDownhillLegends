@@ -47,10 +47,15 @@ FBox2D BuildDistrict(AActor* Owner,UMaterialInterface* Material,const FString& F
                 const double Z=Region.Height(Corner.X,Corner.Y);
                 High=FMath::Max(High,Z);Low=FMath::Min(Low,Z);
             }
-            const double Floor=FMath::Lerp(Pad.Z,High,.63)-.15;
+            const double Floor=FMath::Lerp(Pad.Z,High,.28)-.26;
             const double Bottom=Low-.66;
-            District.Block(FVector(Pad.X,Pad.Y,(Bottom+Floor)*.5),FVector(11.9,18.3,Floor-Bottom+.16),
-                           FColor(124,114,106),Rotation);
+            const FVector Footing(Pad.X,Pad.Y,Bottom);
+            const FVector Along=Rotation.RotateVector(FVector(5.96,0.,0.));
+            const FVector Across=Rotation.RotateVector(FVector(0.,9.2,0.));
+            for(double Side:{-1.,1.}){
+                Panel(Stone,Footing+(Along-Across)*Side,Footing+(Along+Across)*Side,Floor-Bottom+.1,FColor(187,182,178),3.7);
+                Panel(Stone,Footing+(Along+Across)*Side,Footing+(-Along+Across)*Side,Floor-Bottom+.1,FColor(187,182,178),3.7);
+            }
             auto* Building=NewObject<UStaticMeshComponent>(Owner);
             Building->SetupAttachment(Owner->GetRootComponent());
             Building->SetStaticMesh(Lodge);

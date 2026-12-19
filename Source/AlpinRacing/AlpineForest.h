@@ -28,6 +28,11 @@ inline void Plant(AActor* Owner,const TArray<FTransform>& Points,int32 Seed,bool
     for(const TCHAR* Path:ModernCourse::Pines2027)
         if(auto* Tree=LoadObject<UStaticMesh>(nullptr,Path,nullptr,LOAD_NoWarn))
             Groups.Add(FGroup{Tree,INDEX_NONE,{}});
+    const int32 FirstFir=Groups.Num();
+    if(auto* Fir=LoadObject<UStaticMesh>(nullptr,
+        TEXT("/Game/Alpine/FirTree01/StaticMeshes/fir_tree_01_c_LOD0.fir_tree_01_c_LOD0"),nullptr,LOAD_NoWarn))
+        Groups.Add(FGroup{Fir,INDEX_NONE,{}});
+    const int32 FirGroup=Groups.Num()>FirstFir?FirstFir:INDEX_NONE;
     if(!Groups.Num())return;
     FRandomStream Rand(Seed+(Middle?99:41));
     int32 Cleared=0,Remastered=0;
@@ -37,10 +42,15 @@ inline void Plant(AActor* Owner,const TArray<FTransform>& Points,int32 Seed,bool
         const double D=std::abs(Y-alpin::center(X));
         const double Patch=FMath::PerlinNoise2D(FVector2D(X*.019,Y*.018));
         const double PineRatio=Middle?.63:(D<38.?.09:.31);
-        const bool Remaster=FirstPine==0||(Groups.Num()>FirstPine&&Rand.FRand()<PineRatio);
+        const bool ChooseFir=FirGroup!=INDEX_NONE&&
+            Rand.FRand()<(Middle?.22:(D>130.?.16:.035));
+        const bool Remaster=!ChooseFir&&(FirstPine==0||(Groups.Num()>FirstPine&&Rand.FRand()<PineRatio));
         int32 I;
-        if(Remaster){
+        if(ChooseFir){
+            I=FirGroup;
+        }else if(Remaster){
             I=Rand.RandRange(FirstPine,Groups.Num()-1);
+            if(FirGroup!=INDEX_NONE&&I==FirGroup)I=FirstPine;
             ++Remastered;
         }else{
             // Use the higher-detail needles by the skier. Snow cover varies in
@@ -56,7 +66,7 @@ inline void Plant(AActor* Owner,const TArray<FTransform>& Points,int32 Seed,bool
         const FBox Bounds=Group.Mesh->GetBoundingBox();
         const double Height=FMath::Max(1.,Bounds.GetSize().Z);
         const double Size=P.GetScale3D().Z;
-        const double S=Remaster?Size*1420./Height:Size;
+        const double S=ChooseFir?Size*1450./Height:(Remaster?Size*1420./Height:Size);
         const double Width=S*Rand.FRandRange(.82f,1.08f);
         const FVector Root=Base-FVector(0,0,Bounds.Min.Z*S+(Middle?48.:0.));
         Group.Instances.Emplace(P.GetRotation(),Root,FVector(Width,Width,S));

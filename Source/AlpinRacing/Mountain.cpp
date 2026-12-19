@@ -563,7 +563,7 @@ void AAlpinRacer::BuildMountain(){
     FRandomStream RNG(1940367);
     for(int Chunk=-1;Chunk<ChunkEnd;++Chunk){
         const double Start=Chunk*120.;
-        FAlpinBatch Ice,Wood,Fir,Caps,Rock,Flags,Nets,Grooves,Glints,Shadows,Needles;
+        FAlpinBatch Ice,Wood,Fir,Caps,Rock,Flags,Nets,Binding,Grooves,Glints,Shadows,Needles;
         // A 50 cm racing surface follows the same height function as the ski contacts.
         // Farther out, increasingly wide strips form ridges on both valley walls.
         TArray<double> Offsets;
@@ -709,6 +709,15 @@ void AAlpinRacer::BuildMountain(){
                     if(Side>0)Nets.NetUV(L,R,RT,LT,K/8.,(K+1)/8.,2.,0.);
                     else Nets.NetUV(R,L,LT,RT,(K+1)/8.,K/8.,2.,0.);
                     Flags.Segment(LT,RT,1.8,4);
+                    // Reinforced red edging on spectator-side nets remains visible when
+                    // the fine mesh is smaller than one pixel in the finish camera.
+                    if(FinishNet){
+                        for(double H:{.04,.93}){
+                            const FVector Inset(0.,-Side*2.,0.);
+                            Binding.Quad(FMath::Lerp(L,LT,H)+Inset,FMath::Lerp(R,RT,H)+Inset,
+                                FMath::Lerp(R,RT,H+.065)+Inset,FMath::Lerp(L,LT,H+.065)+Inset);
+                        }
+                    }
                 }
             }
             for(int J=0;J<120;++J){
@@ -869,6 +878,7 @@ void AAlpinRacer::BuildMountain(){
         Upload(Ice,FColor(36,139,205));Upload(Wood,FColor(86,65,56),Bark);
         Upload(Fir,Alpine?FColor(9,53,62):FColor(24,74,63));Upload(Caps,FColor(249,251,253));Upload(Rock,FColor(87,99,119),Stone);
         Upload(Flags,FColor(215,51,27));Upload(Nets,FColor(241,86,38),Net);
+        Upload(Binding,FColor(187,15,37),nullptr,false);
     }
     int32 YoungCount=0,LargeCount=0,ScanCount=0;
     for(int32 K=0;K<Saplings.Num();++K){

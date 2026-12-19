@@ -13,6 +13,8 @@ class FAlpineRegion {
     double RasterLength=0.;
     int32 Altitude=0;
     float SunElevation=0.f, SunRayYaw=0.f;
+    float LodgeStation=0.f,LodgeOffset=0.f;
+    bool HasLodge=false;
     bool DetailEnabled=false;
     int32 DetailSeed=0;
     struct FSample { double Z, Woods, Town; };

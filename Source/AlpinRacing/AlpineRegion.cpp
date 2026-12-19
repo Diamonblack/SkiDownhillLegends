@@ -95,6 +95,8 @@ bool FAlpineRegion::Load(const FString& Key,double Runout){
        !GConfig->GetFloat(*Section,TEXT("SunRayYaw"),SunRayYaw,GGameIni)||
        !FMath::IsFinite(SunRayYaw)||!(SunElevation>0.f&&SunElevation<=90.f))SunElevation=0.f;
     DetailEnabled=GConfig&&GConfig->GetInt(*Section,TEXT("DetailSeed"),DetailSeed,GGameIni);
+    HasLodge=DetailEnabled&&GConfig->GetFloat(*Section,TEXT("LodgeStation"),LodgeStation,GGameIni)
+        &&GConfig->GetFloat(*Section,TEXT("LodgeOffset"),LodgeOffset,GGameIni);
     TArray<uint8> Bytes;
     static_assert(sizeof(FCell)==4);
     if(!FFileHelper::LoadFileToArray(Bytes,*(FPaths::ProjectContentDir()/TEXT("Alpine/Data")/(Key+TEXT(".alp"))))
@@ -169,6 +171,7 @@ double FAlpineRegion::Height(double X,double Y) const {
 
 double FAlpineRegion::Density(double X,double Y) const {
     const double D=Y-alpin::center(X);
+    if(HasLodge&&std::abs(X-alpin::Finish-LodgeStation)<13.&&std::abs(D-LodgeOffset)<17.)return 0.;
     if(std::abs(D-37.5)<8.||std::abs(D)<21.||X>alpin::Finish-30.)return 0.;
     const auto Land=Sample(X,Y);
     const double Gap=FMath::PerlinNoise2D(FVector2D(X*.023,Y*.029));
@@ -237,7 +240,7 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
                     const double Snowline=Fade(1160.,2260.,Level+245.*SnowNoise-105.*N.Y);
                     const double Bare=Fade(.035,.205,Slope+.073*(Ridged-.5)+.035*Scatter);
                     const double Exposure=FMath::Clamp(.21+.48*Bare+.30*(1.-Snowline)+.12*(Geology-.5),0.,1.);
-                    const double RockPatch=FMath::Clamp(Exposure*(.66+.34*Ridged),0.,1.);
+                    const double RockPatch=Border*FMath::Clamp(Exposure*(.66+.34*Ridged),0.,1.);
                     const double Wood=Border*Fade(.035,.70,Data.Woods)*(.96+.04*Scatter);
                     const FLinearColor DarkRock(.033f,.038f,.041f),LightRock(.105f,.089f,.072f);
                     const FLinearColor Stone=FMath::Lerp(DarkRock,LightRock,float(Geology));
@@ -320,11 +323,12 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
                         const FVector Dir(std::cos(Angle),std::sin(Angle),0.);
                         Canopy.P.Add(Base+Dir*(R*Stand.FRandRange(.82f,1.19f))+FVector(0,0,Z+Stand.FRandRange(-60.f,60.f)));
                         Canopy.N.Add((Dir+FVector(0,0,.29)).GetSafeNormal());
-                        Canopy.C.Emplace(.017f*Light,.046f*Light,.041f*Light);
+                        if(DetailEnabled)Canopy.C.Emplace(.012f*Light,.019f*Light,.016f*Light);
+                        else Canopy.C.Emplace(.017f*Light,.046f*Light,.041f*Light);
                     }
                     Canopy.P.Add(Base+FVector(0,0,Peak));
                     Canopy.N.Add(FVector::UpVector);
-                    const float Frost=DetailEnabled?.052f:(Tiers>1?.37f:.14f);
+                    const float Frost=DetailEnabled?.021f:(Tiers>1?.37f:.14f);
                     Canopy.C.Emplace(Frost*Light,(Frost+.066f)*Light,(Frost+.07f)*Light);
                     for(int J2=0;J2<Sides;++J2)Canopy.I.Append({B+J2,B+Sides,B+(J2+1)%Sides});
                 }
