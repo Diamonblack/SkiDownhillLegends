@@ -524,6 +524,7 @@ void AAlpinRacer::Tick(float DeltaSeconds){
         NearCam=Shot==1;
     }
     if(Hit(EKeys::H))TV=!TV;
+    if(Hit(EKeys::F8)){ClassicTV=!ClassicTV;TV=true;}
     if(Hit(EKeys::I))Lines=!Lines;
     if(Hit(EKeys::M))Radio=!Radio;
     if(Hit(EKeys::Y)&&Mode==Phase::Replay)Slow=!Slow;
@@ -804,7 +805,7 @@ void AAlpinHUD::DrawHUD(){
         }
     }
     if(R->Mode==P::Running||R->Mode==P::Replay){
-        if(S.crashed || (S.lastGateTick>=0 && S.tick-S.lastGateTick<(S.lastMiss?100:55))){
+        if(S.crashed || ((!Broadcast||!R->ClassicTV||S.lastMiss) && S.lastGateTick>=0 && S.tick-S.lastGateTick<(S.lastMiss?100:55))){
             Panel(Width-362,153,330,49);
             const FString Hint=S.crashed?FString(TEXT("Sturz")):S.lastMiss?
                 FString::Printf(TEXT("Tor %d  ·  %s"),S.next+1,S.lastGateOffset<0?TEXT("zu weit links"):TEXT("zu weit rechts")):
@@ -828,7 +829,7 @@ void AAlpinHUD::DrawHUD(){
         DrawRect(Cyan,32*K,(Height-83)*K,(Width-64)*K*float(alpin::Original?alpin::clamp((S.station-alpin::Original->start)/Layout->length,0.,1.):S.x/alpin::Finish),5*K);
         Panel(32,Height-68,Width-64,45);
         Label(R->Mode==P::Replay?TEXT("P  Pause / Weiter       J  Nächster Sprung       C  Kamera       V  Wiederholung       H  TV       Enter  Selbst fahren"):
-            TEXT("A/D  Lenken   W  Hocke   S  Bremsen   Leertaste  Sprung drücken   C  Kamera   G  Geist   P  Pause   R  Reset   H  TV   M  Funk"),47,Height-60,.83f,Snow);
+            TEXT("A/D  Lenken   W  Hocke   S  Bremsen   Leertaste  Sprung drücken   C  Kamera   G  Geist   P  Pause   R  Reset   H  TV   F8  TV-Stil   M  Funk"),47,Height-60,.83f,Snow);
         if(R->Mode==P::Ready||R->Mode==P::Result||R->Mode==P::Paused){
             Panel(32,Height-362,676,253);
             const bool LegacyError=R->Driver&&S.dnf&&S.tick<alpin::MaxSteps;

@@ -53,7 +53,7 @@ private:
     FString Url,Alias,Message,Board;
     bool CaptureRun=false,ReplayPaused=false,ReferenceReplay=false;
     bool ShowGround=false;
-    bool TV=true,Lines=true,Radio=true,Slow=false,Simulated=false;
+    bool TV=true,ClassicTV=true,Lines=true,Radio=true,Slow=false,Simulated=false;
     int32 Shot=0,RadioSplit=0;
     TWeakObjectPtr<class UAudioComponent> Voice;
     FString ReviewName;

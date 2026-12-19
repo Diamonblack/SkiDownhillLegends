@@ -9,50 +9,62 @@ template<class TUpload>
 void Skyline(TUpload& Upload){
     const double End=alpin::Finish;
     const double Base=alpin::height(End,alpin::center(End));
-    // Folded, intersecting ridgelines. Each face is classified by exposure so
-    // windblown rock shows through steep gullies and snow collects on shelves.
+    // Sample one continuous surface per range. Shared normals soften the
+    // scree slopes while coherent erosion channels cut across the snow line.
+    UMaterialInterface* Tint=nullptr;
+    if(FPackageName::DoesPackageExist(TEXT("/Game/Alpine/M_Lodge")))
+        Tint=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Alpine/M_Lodge.M_Lodge"));
     for(int Layer=0;Layer<3;++Layer){
-        FAlpinBatch Snow,Cliffs,Ice;
-        const double Scale=Layer==0?1.:Layer==1?.68:.39;
-        const double Distance=Layer==0?2670.:Layer==1?1580.:945.;
-        const double Bias=Layer==0?0.:Layer==1?470.:-210.;
-        constexpr int Cols=440, Rows=48;
-        FVector Last[Cols+1]{};
-        for(int I=0;I<=Rows;++I){
+        FAlpinBatch Range;
+        const double Scale=Layer==0?1.:Layer==1?.59:.32;
+        const double Depth=Layer==0?3240.:Layer==1?1780.:960.;
+        const int32 Cols=Layer==0?1850:1100,Rows=Layer==0?240:142,Stride=Cols+1;
+        const int32 Count=Stride*(Rows+1);
+        Range.P.Reserve(Count);Range.I.Reserve(6*Cols*Rows);
+        Range.N.Reserve(Count);Range.Colors.Reserve(Count);
+        for(int32 I=0;I<=Rows;++I){
             const double T=double(I)/Rows;
-            FVector Prev=FVector::ZeroVector,PrevBack=FVector::ZeroVector;
-            for(int J=0;J<=Cols;++J){
-                const double U=(J-Cols*.5)/Cols;
-                const double Y=U*(6900.+Scale*5300.);
-                const double Q=(Y+Bias)/Scale;
-                const double R=Q+T*187.+Noise(.003*Q,T*2.7)*96.;
-                double Crest=430.;
-                for(auto Peak:{FVector2D(-3430,1100),FVector2D(-1920,1210),FVector2D(-1230,895),
-                               FVector2D(-430,1320),FVector2D(210,824),FVector2D(1110,1500),
-                               FVector2D(1670,1110),FVector2D(2690,1200),FVector2D(4100,1470)})
-                    Crest=FMath::Max(Crest,Peak.Y-std::abs(R-Peak.X)*.94);
-                const double Fold=Noise(.006*R,T*3.1+3.7)*154.+Noise(R*.016,T*6.)*74.+Noise(R*.047,T*11.)*38.;
-                const double Z=Base-310.+T*(260.+Scale*(Crest*.89+Fold))+
-                    Scale*std::sin(T*alpin::Pi)*(Fold+100.*Noise(Q*.004,1.3));
-                const double X=End+Distance-(1.-T)*Distance*.81+Scale*(Fold*.68+Noise(.0025*Q,5.)*254.);
-                const FVector P=FVector(X,Y,Z)*100.;
+            for(int32 J=0;J<=Cols;++J){
+                const double Y=(double(J)/Cols-.5)*Depth*3.85;
+                const double Q=Y/Scale+Layer*1627.;
+                const double R=Q+185.*Noise(.0015*Q,1.7*T)+36.*Noise(.006*Q,3.*T);
+                double Summit=240.;
+                for(auto Peak:{FVector2D(-4580,1260),FVector2D(-3100,1030),FVector2D(-2050,1510),
+                    FVector2D(-1560,1170),FVector2D(-810,880),FVector2D(210,645),FVector2D(1230,1220),
+                    FVector2D(1660,1390),FVector2D(2880,890),FVector2D(3900,1360),FVector2D(4980,990)})
+                    Summit=FMath::Max(Summit,Peak.Y-std::abs(R-Peak.X)*(R<Peak.X?.87:1.13));
+                double Rock=0.;
+                for(double F:{1.,2.1,4.4,9.3,19.5,41.})
+                    Rock+=(.23-std::abs(Noise(R*.0029*F,T*2.7*F+7.4)))*305./std::pow(F,.86);
+                const double Ridge=Depth*(1.+.13*Noise(Q*.00093,7.1));
+                const double X=End+90.+T*Ridge;
+                const double Z=Base-245.+T*(205.+Scale*((Layer==0?.79:Layer==1?.51:.40)*Summit+.64*Rock))
+                    -Scale*std::sin(alpin::Pi*T)*(217.+Noise(Q*.002,T*2.)*121.);
+                Range.P.Emplace(X*100.,Y*100.,Z*100.);
                 if(I&&J){
-                    auto Face=[&](FVector A,FVector B,FVector C){
-                        FVector N=FVector::CrossProduct(B-A,C-A).GetSafeNormal();
-                        if(N.X>0.){Swap(B,C);N=-N;}
-                        const double Drift=.62-.16*T+Noise(R*.012,T*7.7)*.15;
-                        auto& Batch=N.Z<Drift?Cliffs:N.Z<Drift+.12?Ice:Snow;
-                        Batch.Tri(A,B,C);
-                    };
-                    Face(PrevBack,Prev,Last[J]);Face(Last[J],Prev,P);
+                    const int32 K=Range.P.Num()-1;
+                    Range.I.Append({K-Stride-1,K-Stride,K-1,K-1,K-Stride,K});
                 }
-                if(I)PrevBack=Last[J];
-                Last[J]=P;Prev=P;
             }
         }
-        Upload(Snow,FColor(211,228,249),nullptr,false);
-        Upload(Ice,FColor(136,169,202),nullptr,false);
-        Upload(Cliffs,Layer==0?FColor(69,92,124):FColor(48,72,97),nullptr,false);
+        for(int32 K=0;K<Count;++K){
+            const int32 J=K%Stride;
+            const FVector Across=Range.P[J<Cols?K+1:K]-Range.P[J?K-1:K];
+            const FVector Up=Range.P[K<Count-Stride?K+Stride:K]-Range.P[K>=Stride?K-Stride:K];
+            const FVector N=FVector::CrossProduct(Up,Across).GetSafeNormal();
+            Range.N.Add(N);
+            const FVector P=Range.P[K]*.01;
+            const double Grain=Noise(P.Y*.089,P.Z*.16);
+            const double Beds=Noise(P.Y*.021,(P.Z+.27*P.Y)*.12);
+            const double Cover=FMath::Clamp((N.Z+.08*Beds+.09*Grain-.665)*4.7,0.,1.);
+            const auto Stone=FLinearColor(.083f,.105f,.14f)*float(1.+.44*Beds+.26*Grain);
+            const auto Snow=FLinearColor(.73f,.84f,.96f)*float(.93+.07*Grain);
+            auto Color=FMath::Lerp(Stone,Snow,float(Cover*Cover*(3.-2.*Cover)));
+            Color=FMath::Lerp(Color,FLinearColor(.23f,.38f,.58f),float(.24-.092*Layer));
+            Color.A=1.f;
+            Range.Colors.Add(Color);
+        }
+        Upload(Range,FColor(185,207,230),Tint,false);
     }
 }
 
@@ -71,7 +83,7 @@ static void Block(FAlpinBatch& B,FVector P,FVector X,FVector Y,FVector Z){
 
 // A crossing above the piste. Towers and cabins stay outside the racing line.
 template<class TSurface,class TUpload>
-void Lift(double At,TSurface& Ground,TUpload& Upload){
+void Lift(double At,TSurface& Ground,TUpload& Upload,UInstancedStaticMeshComponent* Omega){
     FAlpinBatch Steel,Paint,Glass,Frost;
     const FVector Z(0,0,1),X(1,0,0),Y(0,1,0);
     const double Mid=alpin::center(At), H=Ground(At,Mid);
@@ -92,6 +104,11 @@ void Lift(double At,TSurface& Ground,TUpload& Upload){
             const double D=N*54.+Lane*13.+6.;
             const FVector Hook=Wire(D,Lane),Cab=Hook-Z*235.;
             const FVector A=FVector(1.,-.46,0.).GetSafeNormal(),B=FVector::CrossProduct(Z,A);
+            if(Omega){
+                if(Hook.Z>100.*Ground(Hook.X*.01,Hook.Y*.01)+650.)
+                    Omega->AddInstance(FTransform(FRotator(0,B.Rotation().Yaw,0),Hook),true);
+                continue;
+            }
             Steel.Segment(Hook,Cab+Z*94.,8.);
             Block(Paint,Cab-Z*61.,A*106,B*114,Z*42);
             Block(Glass,Cab+Z*31.,A*104,B*112,Z*53);

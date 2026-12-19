@@ -159,29 +159,6 @@ void AAlpinHUD::DrawBroadcast(const AAlpinRacer& R,const FString& Venue){
         Canvas->DrawItem(Item);
     };
     const auto SplitInfo=lastSplit(RunFrames,Rival,S);
-    if((R.Mode==P::Result||S.done)&&!R.BoardVisible){
-        const int Rows=FMath::Min(10,splitCount());
-        const float X=W-564,Y=H-215-Rows*34;
-        Box(X,Y,532,100+Rows*34,Navy);
-        Box(X,Y,532,4,Aqua);
-        Text(Duel?TEXT("ZIEL   /   ")+Opponent:TEXT("ZIEL   /   EINZELLAUF"),X+18,Y+13,1.08f,Aqua,280);
-        Text(RaceClock(S.total()),X+510,Y+10,1.36f,Snow,190,true);
-        Text(TEXT("MESSPUNKT"),X+18,Y+53,.87f,Mist);
-        Text(TEXT("ZEIT"),X+228,Y+53,.87f,Mist,95,true);
-        Text(TEXT("GESAMT"),X+367,Y+53,.87f,Mist,100,true);
-        Text(TEXT("SEKTOR"),X+510,Y+53,.87f,Mist,100,true);
-        for(int I=0;I<Rows;++I){
-            const int Id=I==Rows-1?splitCount()-1:I;
-            const auto M=split(RunFrames,Rival,S,Id);
-            const float V=Y+81+I*34;
-            if(I%2==0)Box(X,V-2,532,32,Blue);
-            Text(I==Rows-1?TEXT("ZIEL"):FString::Printf(TEXT("Z %02d"),Id+1),X+18,V,1.f,Snow);
-            Text(RaceClock(M.time),X+228,V,1.f,Snow,145,true);
-            Text(Duel?FString::Printf(TEXT("%+.3f"),M.delta):TEXT("-"),X+367,V,1.f,Tint(M.delta),122,true);
-            Text(Duel?FString::Printf(TEXT("%+.3f"),M.sector):TEXT("-"),X+510,V,1.f,Tint(M.sector),122,true);
-        }
-        if(!Replay)return;
-    }
     // Project the two trajectories from the actual world positions. Omit
     // discontinuities from falls and resets; never reveal future player inputs.
     if(R.Lines&&!S.done){
@@ -214,6 +191,96 @@ void AAlpinHUD::DrawBroadcast(const AAlpinRacer& R,const FString& Venue){
         if(Duel)Path(Rival,Match.index,FMath::Min(Match.index+145,int32(Rival.size())-1),Amber);
         Path(RunFrames,S.tick,S.tick,Aqua);
     }
+    if(R.ClassicTV&&!R.BoardVisible){
+        const bool Finish=S.done||R.Mode==P::Result;
+        const bool Start=S.total()<5.5&&!Finish;
+        const bool Timing=SplitInfo.number&&S.total()-SplitInfo.time<4.8&&!Finish;
+        const FLinearColor Cobalt(.008f,.083f,.36f,.97f),Scarlet(.81f,.018f,.03f),
+            Green(.002f,.34f,.106f),Paper(.92f,.965f,1.f,.98f),Ink(.003f,.014f,.054f);
+        const float Left=48,Right=W-48;
+        // The replay clock drives all transitions, including pause and seeking.
+        auto Slide=[](double Age){
+            const double T=FMath::Clamp(Age/.28,0.,1.);
+            return float(32.*(1.-T)*(1.-T));
+        };
+        const FString Name=Replay&&R.ReferenceReplay?FString(TEXT("TRAININGSPILOT")):R.Alias.Left(30).ToUpper();
+        FString Model;
+        FParse::Value(FCommandLine::Get(),TEXT("Rider="),Model);
+        const FString Bib=RacingMode::Legacy()?TEXT("1"):Model.Equals(TEXT("Sport"),ESearchCase::IgnoreCase)?TEXT("7"):
+            Model.Equals(TEXT("Woman"),ESearchCase::IgnoreCase)?TEXT("12"):Model.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase)?TEXT("–"):TEXT("1");
+        const TCHAR* Status=R.ReplayPaused?TEXT("PAUSE"):Replay?(R.Slow?TEXT("0,25x"):R.ReferenceReplay?TEXT("DEMO"):TEXT("REPLAY")):TEXT("LIVE");
+        if(R.Mode!=P::Result){
+            Box(Left,43,98,36,Replay?Cobalt:Scarlet);
+            Text(Status,Left+13,48,1.f,Snow,75);
+            Box(Left+98,43,340,36,Navy);
+            Text(Venue,Left+111,48,.94f,Snow,314);
+            Box(Left,79,438,3,Aqua);
+        }
+        if(Finish||Start||Timing){
+            const float X=R.Mode==P::Result?Right-586:Left;
+            const float Y=R.Mode==P::Result?H-250:H-158+Slide(Finish?1.:Timing?S.total()-SplitInfo.time:S.total());
+            const float B=586;
+            Box(X,Y,B,34,Cobalt);
+            Text(Finish?TEXT("ZIEL"):Timing?FString::Printf(TEXT("ZWISCHENZEIT   %d"),SplitInfo.number):FString(TEXT("ABFAHRT    /    START")),X+14,Y+5,.96f,Snow,295);
+            Text(FString::Printf(TEXT("TOR   %02d / %02d"),S.next,alpin::GateCount),X+B-14,Y+5,.93f,Snow,170,true);
+            Box(X,Y+34,69,55,Scarlet);
+            Text(Bib,X+48,Y+41,1.42f,Snow,39,true);
+            Box(X+69,Y+34,B-69,55,Paper);
+            Text(Name,X+84,Y+44,1.31f,Ink,282);
+            Text(Finish?RaceClock(S.total()):Timing?RaceClock(SplitInfo.time):TEXT("SKI DOWNHILL LEGENDS"),X+B-14,Y+44,Start&&!Timing?.91f:1.28f,Ink,187,true);
+            const bool Compared=Timing?SplitInfo.duel:Duel;
+            if((Timing||Finish)&&Compared){
+                const double Gap=Timing?SplitInfo.delta:Delta;
+                Box(X+69,Y+89,B-219,35,Navy);
+                Text(Opponent,X+84,Y+94,.92f,Snow,330);
+                Box(X+B-150,Y+89,150,35,FMath::Abs(Gap)<.0005?Cobalt:Gap<0?Green:Scarlet);
+                Text(FString::Printf(TEXT("%+.3f"),Gap),X+B-14,Y+92,1.08f,Snow,125,true);
+            }
+        }
+        if(!Finish){
+            const float X=Right-253,Y=H-140;
+            Box(X+38,Y,215,35,Cobalt);
+            Text(FString::Printf(TEXT("%.1f km/h"),S.measuredSpeed()*3.6),Right-14,Y+4,1.02f,Snow,185,true);
+            Box(X,Y+35,253,60,Navy);
+            Box(X,Y+35,7,60,Scarlet);
+            Text(RaceClock(S.total()),Right-14,Y+38,1.95f,Snow,220,true);
+            if(S.resetIn>0)Text(FString::Printf(TEXT("Zurück in %.1f s"),S.resetIn),W*.5f-80,48,1.12f,Amber);
+            if(!Start&&!Timing){
+                const auto Air=recentJump(RunFrames,S.tick);
+                if(Air.first>=0){
+                    Box(Left,H-101,313,56,Navy);
+                    Box(Left,H-101,6,56,Aqua);
+                    Text(S.tick>Air.last?TEXT("LANDUNG"):TEXT("SPRUNG"),Left+16,H-85,.96f,Snow);
+                    Text(FString::Printf(TEXT("%.1f m"),Air.length),Left+295,H-94,1.43f,Snow,145,true);
+                }
+            }
+        }
+        return;
+    }
+    if(!R.ClassicTV&&(R.Mode==P::Result||S.done)&&!R.BoardVisible){
+        const int Rows=FMath::Min(10,splitCount());
+        const float X=W-564,Y=H-215-Rows*34;
+        Box(X,Y,532,100+Rows*34,Navy);
+        Box(X,Y,532,4,Aqua);
+        Text(Duel?TEXT("ZIEL   /   ")+Opponent:TEXT("ZIEL   /   EINZELLAUF"),X+18,Y+13,1.08f,Aqua,280);
+        Text(RaceClock(S.total()),X+510,Y+10,1.36f,Snow,190,true);
+        Text(TEXT("MESSPUNKT"),X+18,Y+53,.87f,Mist);
+        Text(TEXT("ZEIT"),X+228,Y+53,.87f,Mist,95,true);
+        Text(TEXT("GESAMT"),X+367,Y+53,.87f,Mist,100,true);
+        Text(TEXT("SEKTOR"),X+510,Y+53,.87f,Mist,100,true);
+        for(int I=0;I<Rows;++I){
+            const int Id=I==Rows-1?splitCount()-1:I;
+            const auto M=split(RunFrames,Rival,S,Id);
+            const float V=Y+81+I*34;
+            if(I%2==0)Box(X,V-2,532,32,Blue);
+            Text(I==Rows-1?TEXT("ZIEL"):FString::Printf(TEXT("Z %02d"),Id+1),X+18,V,1.f,Snow);
+            Text(RaceClock(M.time),X+228,V,1.f,Snow,145,true);
+            Text(Duel?FString::Printf(TEXT("%+.3f"),M.delta):TEXT("-"),X+367,V,1.f,Tint(M.delta),122,true);
+            Text(Duel?FString::Printf(TEXT("%+.3f"),M.sector):TEXT("-"),X+510,V,1.f,Tint(M.sector),122,true);
+        }
+        if(!Replay)return;
+    }
+    if(R.ClassicTV)return;
     const TCHAR* Cameras[]={TEXT("VERFOLGUNG"),TEXT("NAH"),TEXT("DROHNE"),TEXT("TV-REGIE"),TEXT("ONBOARD")};
     const FString Status=S.done?TEXT("ZIEL"):R.ReplayPaused?TEXT("PAUSE"):Replay?
         (R.Slow?TEXT("0,25x"):R.ReferenceReplay?TEXT("DEMO"):TEXT("REPLAY")):TEXT("LIVE");
@@ -291,7 +358,7 @@ void AAlpinHUD::DrawBroadcast(const AAlpinRacer& R,const FString& Venue){
     Box(32,H-68,W-64,5,Blue);
     Box(32,H-68,(W-64)*float(fraction(S.distance())),5,Aqua);
     for(int I=0;I<splitCount()-1;++I)Box(30+(W-64)*float(fraction(splitAt(I))),H-72,4,13,Snow);
-    Text(Replay?TEXT("C  Kamera     P  Pause / Weiter     Y  Zeitlupe     J  Sprung     ENTER  Fahren     H  TV"):
+    Text(Replay?TEXT("C  Kamera     P  Pause / Weiter     Y  Zeitlupe     J  Sprung     ENTER  Fahren     H  TV     F8  TV-Stil"):
         TEXT("C  Kamera     G  Geist     P  Pause     R  Neustart     H  TV"),46,H-57,.87f,Snow,840);
     Text(R.Lines?(Duel?TEXT("I  SPUR  /"):TEXT("I   SPUR")):TEXT("I   SPUR AUS"),W-532,H-57,.87f,Aqua);
     if(R.Lines&&Duel)Text(Opponent,W-425,H-57,.87f,Amber,154);

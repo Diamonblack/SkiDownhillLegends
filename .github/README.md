@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="#race-from-source"><strong>Start racing</strong></a> &nbsp; · &nbsp;
+  <a href="#race-tv">Race TV</a> &nbsp; · &nbsp;
   <a href="#controls">Controls</a> &nbsp; · &nbsp;
   <a href="#deutsch">Deutsch</a> &nbsp; · &nbsp;
   <a href="https://github.com/Diamonblack/ski-downhill-legends/issues/new">Share your time</a>
@@ -19,11 +20,21 @@
 
 Our training pilot cleared all **20 gates on Sonnenjoch** in **1:11.195** with the default setup. Take a run, press **V** to replay it, then use **Y** to slow down the turn where you lost speed. On your next run, try starting that turn a ski length earlier.
 
-| ![Classic 2027 tucked over the skis](screenshots/line.png) | ![The skier airborne between the blue gates](screenshots/jump.png) | ![TV replay showing speed, airtime and gate count](screenshots/replay.png) |
-|:---:|:---:|:---:|
-| **Racing tuck** | **Over the crest** | **TV replay** |
+| ![Classic 2027 tucked over the skis](screenshots/line.png) | ![The skier airborne between the blue gates](screenshots/jump.png) |
+|:---:|:---:|
+| **Classic 2027** · Racing tuck | **Sonnenjoch** · Over the crest |
 
-*In-game captures from Sonnenjoch with the Classic 2027 racer. The two close-ups use a custom camera with the HUD hidden.*
+## Race TV
+
+![Sonnenjoch race broadcast showing a split time and the running clock](screenshots/replay.png)
+
+Watch the clock in the bottom right. At each checkpoint, your split appears beside your bib number. If you have a comparison run, **green means ahead** and **red means behind**.
+
+- **H** switches between the race broadcast and the gameplay HUD.
+- **F8** switches between classic TV graphics and detailed analysis with a speed or time-gap chart.
+- **C** changes cameras. In a replay, press **J** to jump to the next takeoff.
+
+*Captured in Unreal Engine on Sonnenjoch with the bundled Classic racer and generated scenery. The close-ups use a custom camera.*
 
 We used to spend whole evenings on one *Ski Challenge* course, chasing a hundredth of a second. When the original PC game ended, we missed that feeling. So we started building **Ski Downhill Legends**.
 
@@ -84,6 +95,7 @@ The Unreal project and module are named `AlpinRacing`. Imported tracks, the rest
 | Tuck / brake | `W` / `S` | Toggle quarter speed | `Y` |
 | Toggle ghost | `G` | Seek to the next jump | `J` |
 | Pause / resume | `P` | Toggle TV graphics | `H` |
+| Toggle team radio | `M` | Classic TV / analysis | `F8` |
 
 ## Deutsch
 
@@ -93,6 +105,7 @@ Schaffst du die **20 Tore am Sonnenjoch in weniger als 1:11,195**? Das ist die Z
 
 - **Starten** &nbsp; [Folge der Startanleitung für Windows](#race-from-source). Du brauchst Unreal Engine 5.9 und Visual Studio mit der Workload „Spieleentwicklung mit C++“.
 - **Fahrer wählen** &nbsp; Das Skript entpackt die benötigten Dateien automatisch. Du startest mit Classic (Startnummer 1). Für die anderen Modelle ergänze den Befehl um `-Rider Sport` oder `-Rider Woman`.
+- **Rennübertragung** &nbsp; Mit **H** wechselst du zur TV-Ansicht und mit **F8** zwischen klassischer Einblendung und detaillierter Analyse. Beim Zeitvergleich bedeutet Grün Vorsprung und Rot Rückstand.
 - **Fahren** &nbsp; Starte mit **Enter**, steuere mit **A/D**, geh mit **W** in die Hocke und bremse mit **S**. Mit **V** siehst du deinen Lauf noch einmal. Wechsle mit **C** die Kamera und prüfe mit **Y** in Zeitlupe, wo du Tempo verloren hast.
 
 ---

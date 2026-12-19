@@ -13,6 +13,8 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Misc/PackageName.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Engine/StaticMesh.h"
@@ -26,6 +28,7 @@ namespace {
 using alpin::V;
 FVector Cm(V P){return FVector(P.x*100.,P.y*100.,P.z*100.);}
 struct FAlpinBatch {
+    TArray<FLinearColor> Colors;
     TArray<FVector> P,N;
     TArray<FVector2D> UV;
     void Project(double Tile){
@@ -173,7 +176,7 @@ void AAlpinRacer::BuildMountain(){
         Mesh->SetCastShadow(CastShadows);
         Add(Mesh);
         Mesh->CreateMeshSection_LinearColor(0,Data.P,Data.I,Data.N,Data.UV,
-            TArray<FLinearColor>(),Data.Tangents,false,false);
+            Data.Colors,Data.Tangents,false,false);
         Mesh->SetMaterial(0,Material?Material:ColorMaterial(Color));
     };
     auto* Race=RacingMode::SourceOnly()?nullptr:LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/AlpinKit/Materials/M_SnowRace.M_SnowRace"));
@@ -300,8 +303,31 @@ void AAlpinRacer::BuildMountain(){
         Add(ISM);
         return ISM;
     };
+    // Local CC0 scenery is optional. Public builds keep the generated forest and cabins.
+    const bool WinterKit=(Alpine||Winter)&&!FParse::Param(FCommandLine::Get(),TEXT("AlpinSimpleForest"));
+    auto Scenery=[&](const TCHAR* Name,bool Trees)->UInstancedStaticMeshComponent* {
+        if(!WinterKit)return nullptr;
+        const FString Id(Name);
+        const FString Path=TEXT("/Game/Alpine/Winter/")+Id+TEXT("/")+Id+TEXT("/StaticMeshes/")+Id;
+        if(!FPackageName::DoesPackageExist(Path))return nullptr;
+        auto* Mesh=LoadObject<UStaticMesh>(nullptr,*(Path+TEXT(".")+Id));
+        if(!Mesh)return nullptr;
+        UInstancedStaticMeshComponent* ISM=Trees
+            ?static_cast<UInstancedStaticMeshComponent*>(NewObject<UHierarchicalInstancedStaticMeshComponent>(this))
+            :NewObject<UInstancedStaticMeshComponent>(this);
+        ISM->SetStaticMesh(Mesh);
+        ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        ISM->SetCanEverAffectNavigation(false);
+        ISM->SetCullDistances(Trees?74000:113000,Trees?92000:140000);
+        Add(ISM);
+        return ISM;
+    };
+    auto* Omega=Scenery(TEXT("SM_Omega"),false);
     TArray<UInstancedStaticMeshComponent*> Forest;
-    if(Winter)for(int32 P=0;P<UE_ARRAY_COUNT(ModernCourse::Pines2027);++P){
+    for(const TCHAR* Id:{TEXT("SM_spruce0"),TEXT("SM_pine0")})
+        if(auto* Tree=Scenery(Id,true))Forest.Add(Tree);
+    const bool SnowForest=!Forest.IsEmpty();
+    if(Winter&&!SnowForest)for(int32 P=0;P<UE_ARRAY_COUNT(ModernCourse::Pines2027);++P){
         auto* TreeMesh=LoadObject<UStaticMesh>(nullptr,ModernCourse::Pines2027[P],nullptr,LOAD_NoWarn);
         if(!TreeMesh)TreeMesh=LoadObject<UStaticMesh>(nullptr,PinesLegacy[P],nullptr,LOAD_NoWarn);
         if(!TreeMesh)continue;
@@ -387,7 +413,7 @@ void AAlpinRacer::BuildMountain(){
     if(Alpine){
         SonnenjochArt::Skyline(Upload);
         for(double X=308.;X<alpin::Finish-110.;X+=645.)
-            SonnenjochArt::Lift(X,Terrain,Upload);
+            SonnenjochArt::Lift(X,Terrain,Upload,Omega);
     }
     FRandomStream RNG(1940367);
     for(int Chunk=-1;Chunk<ChunkEnd;++Chunk){
@@ -482,7 +508,7 @@ void AAlpinRacer::BuildMountain(){
                     }
                 }
                 // Groups of shaded conifers fill the middle distance.
-                for(int J=0;J<104;++J){
+                if(!SnowForest)for(int J=0;J<104;++J){
                     const double X=Start+SnowRng.FRandRange(0.f,120.f),D=SnowRng.FRandRange(72.f,230.f);
                     const FVector Root=At(X,D,-1.7);
                     const double H=SnowRng.FRandRange(850.f,1970.f);
@@ -556,13 +582,25 @@ void AAlpinRacer::BuildMountain(){
                 if(Forest.Num()){
                     // Sample the original RNG stream once for every skipped branch.
                     for(int32 N=0;N<7*(1+9*2);++N)RNG.FRand();
-                    const int32 Species=Grove.RandRange(0,Forest.Num()-1);
-                    const double Scale=Size*Grove.FRandRange(.398f,.552f);
-                    Transforms[Species].Emplace(FRotator(0,Grove.FRandRange(0.f,360.f),0),Base,FVector(Scale));
+                    const int32 Species=SnowForest&&Forest.Num()==2?(Grove.FRand()<.73f?0:1):Grove.RandRange(0,Forest.Num()-1);
+                    const double Scale=SnowForest?Size*(Alpine?1./1.42:1.)*Grove.FRandRange(.93f,1.19f):Size*Grove.FRandRange(.398f,.552f);
+                    // Cut a corridor for both lanes of the lift, including the tree crowns.
+                    auto ClearOfLift=[&](double Offset){
+                        if(!SnowForest||!Omega)return true;
+                        if(!Alpine)return Side<0||std::abs(Offset-37.5)>8.;
+                        const double Y=alpin::center(X)+Side*Offset;
+                        for(double Cross=308.;Cross<alpin::Finish-110.;Cross+=645.){
+                            const double Along=Y-alpin::center(Cross);
+                            if(std::abs(Along)<220.&&std::abs(X-Cross-.46*Along)<8.5)return false;
+                        }
+                        return true;
+                    };
+                    if(ClearOfLift(D))Transforms[Species].Emplace(FRotator(0,Grove.FRandRange(0.f,360.f),0),Base,FVector(Scale));
                     // Fill the distant valley sides without adding physics objects.
                     if(Tree%2==0){
                         const double Far=Grove.FRandRange(87.f,224.f);
                         if(Landscape.Ready()&&Fringes.FRand()>=Landscape.Density(X,alpin::center(X)+Far*Side))continue;
+                        if(!ClearOfLift(Far))continue;
                         const FVector Distant=At(X,Far,-1.05);
                         Transforms[Species].Emplace(FRotator(0,Grove.FRandRange(0.f,360.f),0),Distant,FVector(Scale*1.14));
                     }
@@ -794,7 +832,7 @@ void AAlpinRacer::BuildMountain(){
                 const double Yaw=FMath::RadiansToDegrees(std::atan2(TYNext-TYPrev,40.));
                 TowerXforms.Emplace(FRotator(0.,Yaw,0.),Cm({TX,TY,Terrain(TX,TY)-.25}),FVector::OneVector);
             }
-            if(Landscape.Ready())Landscape.Cabins(this,TowerXforms);
+            if(Landscape.Ready()&&!Omega)Landscape.Cabins(this,TowerXforms);
             TowerCount=TowerXforms.Num();
             TowerISM->AddInstances(TowerXforms,false,true,false);
             // String twin haul cables across the 8-wheel sheave grooves (local Y=+-322 cm, Z=1410 cm)
@@ -802,6 +840,12 @@ void AAlpinRacer::BuildMountain(){
                 for(double SideY:{-322.,322.}){
                     const FVector P0=TowerXforms[T].TransformPosition(FVector(0.,SideY,1410.));
                     const FVector P1=TowerXforms[T+1].TransformPosition(FVector(0.,SideY,1410.));
+                    if(Omega){
+                        const double Fraction=SideY>0.?1./3.:2./3.;
+                        const FVector Hook=FMath::Lerp(P0,P1,Fraction)-FVector(0,0,840.*Fraction*(1.-Fraction));
+                        if(Hook.Z>100.*Terrain(Hook.X*.01,Hook.Y*.01)+650.)
+                            Omega->AddInstance(FTransform(FRotator(0,(P1-P0).Rotation().Yaw,0),Hook),true);
+                    }
                     constexpr int32 Segs=6;
                     for(int32 S=0;S<Segs;++S){
                         const double U0=double(S)/Segs,U1=double(S+1)/Segs;
@@ -831,6 +875,10 @@ void AAlpinRacer::BuildMountain(){
             GroomerCount=GroomerXforms.Num();
             GroomerISM->AddInstances(GroomerXforms,false,true,false);
         }
+    }
+    if(SnowForest||Omega){
+        UE_LOG(LogTemp,Display,TEXT("ALPIN_WINTER trees=%d species=%d cabins=%d"),
+            SnowForest?LargeCount:0,SnowForest?Forest.Num():0,Omega?Omega->GetInstanceCount():0);
     }
     UE_LOG(LogTemp,Display,TEXT("ALPIN_WORLD2027 piste2027=%d boughs=%d gates=%d/%d fence=%d rocks=%d arch=%d start=%d cannons=%d towers=%d groomers=%d"),
         int32(UsePiste2027),BoughXforms.Num(),GateRedXforms.Num(),GateBlueXforms.Num(),FencePostXforms.Num(),RockISMs.Num(),
