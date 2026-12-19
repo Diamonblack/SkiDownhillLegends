@@ -25,6 +25,40 @@ FName HandAnchor(const UPoseableMeshComponent* Mesh,bool Right){
     if(IsOriginalRig(Mesh))return Right?TEXT("ctrl_stk_r"):TEXT("ctrl_stk_l");
     return Right?TEXT("finger3-1_R"):TEXT("finger3-1_L");
 }
+// The imported rider faces +Y, with the left arm on +X. Rotate each
+// segment relative to its original component orientation. Compensate for
+// the parent so opening the shoulders does not also tilt the head or skis.
+void ApplyBrakePose(UPoseableMeshComponent* Mesh,double Weight){
+    auto Bend=[&](FName Name,FQuat ParentDelta,FQuat Delta){
+        const int32 Index=Mesh->GetBoneIndex(Name);
+        if(Index==INDEX_NONE)return;
+        const FName Parent=Mesh->GetParentBone(Name);
+        const FQuat Basis=Parent.IsNone()?FQuat::Identity:Mesh->GetSocketTransform(Parent,RTS_Component).GetRotation();
+        auto& Bone=Mesh->BoneSpaceTransforms[Index];
+        Bone.SetRotation((Basis.Inverse()*ParentDelta.Inverse()*Delta*Basis*Bone.GetRotation()).GetNormalized());
+    };
+    auto Pitch=[&](double Degrees){return FQuat(FVector::ForwardVector,FMath::DegreesToRadians(Degrees*Weight));};
+    const FQuat Hip=Pitch(19.),Spine=Pitch(28.),Chest=Pitch(36.);
+    Bend(TEXT("bkn_c"),FQuat::Identity,Hip);
+    Bend(TEXT("rkn_c"),Hip,Spine);
+    Bend(TEXT("brs_c"),Spine,Chest);
+    Bend(TEXT("hls_1_c"),Chest,Pitch(2.));
+    for(bool Left:{true,false}){
+        const double Side=Left?1.:-1.;
+        auto Open=[&](double Yaw,double Roll,double Lift){
+            return FQuat(FVector::UpVector,FMath::DegreesToRadians(Side*Yaw*Weight))
+                *FQuat(FVector::RightVector,FMath::DegreesToRadians(Side*Roll*Weight))*Pitch(Lift);
+        };
+        const FQuat Thigh=Pitch(-23.);
+        Bend(Left?TEXT("hft_l"):TEXT("hft_r"),Hip,Thigh);
+        Bend(Left?TEXT("kni_l"):TEXT("kni_r"),Thigh,FQuat::Identity);
+        const FQuat Arm=Open(-25.,-10.,-2.),Forearm=Open(-37.,-7.,-10.);
+        Bend(Left?TEXT("slt_2_l"):TEXT("slt_2_r"),Chest,Arm);
+        Bend(Left?TEXT("elb_1_l"):TEXT("elb_1_r"),Arm,Forearm);
+    }
+    Mesh->MarkRefreshTransformDirty();
+    Mesh->RefreshBoneTransforms();
+}
 struct FVisualSet {
     USkeletalMesh* Asset=nullptr;
     UAnimSequence* Animations[UE_ARRAY_COUNT(ClipNames)]{};
@@ -129,9 +163,32 @@ bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clip
     else Layer(9,S.tuck);
     const double Turn=alpin::clamp(std::abs(S.steer)/.88,0.,1.);
     Layer(S.steer<0?2:3,-1.,Turn*Turn*(3.-2.*Turn));
+    // Leg extension can precede the torso. Blend only the lower chains
+    // into the measured tuck phase, leaving the upper-body clip intact.
+    if(S.modern.initialized&&S.grounded){
+        const double KneeTuck=alpin::clamp(1.-S.modern.legExtension+.18*S.modern.flexion,0.,1.);
+        const double Blend=alpin::clamp(3.*FMath::Abs(KneeTuck-S.tuck),0.,1.)*(1.-.55*Turn);
+        if(Blend>.001){
+            const auto& TuckClip=Clips[9];
+            const double Frame=KneeTuck*(TuckClip.Num()-1);
+            const int32 Lo=FMath::Min(int32(Frame),TuckClip.Num()-2);
+            for(bool Right:{false,true}){
+                FName Joint=RacerAnkle(Mesh,Right);
+                for(int32 Link=0;Link<3&&!Joint.IsNone();++Link){
+                    const int32 Index=Mesh->GetBoneIndex(Joint);
+                    if(!Bones.IsValidIndex(Index))break;
+                    FTransform Sample;
+                    Sample.Blend(TuckClip[Lo][Index],TuckClip[Lo+1][Index],Frame-Lo);
+                    Bones[Index].BlendWith(Sample,Blend);
+                    Joint=Mesh->GetParentBone(Joint);
+                }
+            }
+        }
+    }
     if(!S.grounded){
         Layer(4,S.air/.17,alpin::clamp(S.air/.06,0.,1.));
         Layer(5,-1.,alpin::clamp((S.air-.12)/.08,0.,1.));
+        if(S.modern.initialized)Layer(7,.5,.5*S.modern.flexion);
     }else if(S.impact>.005){
         if(S.impact>.22)Layer(6,.5-.4*S.impact,alpin::clamp((S.impact-.22)*4.,0.,1.));
         Layer(7,1.-alpin::clamp(S.impact*2.,0.,.55),alpin::clamp(S.impact*4.,0.,1.)*alpin::clamp((.47-S.impact)*4.,0.,1.));
@@ -142,6 +199,9 @@ bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clip
     // Phase 2 Procedural Athlete Micro-Dynamics (100% deterministic & replay-safe;
     // operates strictly above pelvis bkn_c so ankle/ski binding anchors frs_l/r remain exact).
     if(IsOriginalRig(Mesh)){
+        // Ease the extension away during hard edging and landing compression.
+        const double Brake=S.grounded&&!S.crashed?S.brake*(1.-.6*Turn)*(1.-S.impact):0.;
+        if(Brake>0.)ApplyBrakePose(Mesh,Brake);
         auto ApplyComponentDelta=[&](const FName BoneName,const FQuat& DeltaCS){
             const int32 Idx=Mesh->GetBoneIndex(BoneName);
             if(Idx==INDEX_NONE)return;

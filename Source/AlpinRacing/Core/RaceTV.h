@@ -28,10 +28,15 @@ inline Reading sample(const Run& run,double at){
 struct Split {int number=0; double time=0,delta=0,sector=0; bool duel=false;};
 inline Split split(const Run& run,const Run& rival,const State& s,int i){
     if(splitAt(i)>s.progress||(!s.done&&i+1==splitCount()))return {};
-    const auto a=sample(run,splitAt(i)),b=sample(rival,splitAt(i));
+    auto timed=[](const Run& frames,int part){
+        if(Original)return sample(frames,splitAt(part));
+        const auto p=passage(frames,part+1==splitCount()?GateCount:(part+1)*GateCount/splitCount()-1);
+        return Reading{p.frame,p.time,p.speed};
+    };
+    const auto a=timed(run,i),b=timed(rival,i);
     if(a.index<0||a.index>s.tick)return {};
     const double d=a.time-b.time;
-    const double previous=i?sample(run,splitAt(i-1)).time-sample(rival,splitAt(i-1)).time:0.;
+    const double previous=i?timed(run,i-1).time-timed(rival,i-1).time:0.;
     return {i+1,a.time,d,d-previous,b.index>=0};
 }
 inline Split lastSplit(const Run& run,const Run& rival,const State& s){

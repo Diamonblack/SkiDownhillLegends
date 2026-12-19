@@ -22,7 +22,7 @@ void AAlpinRacer::PrepareDuel(){
     Simulated=true;
     if(ReferenceFrames.empty())return;
     // A second independent descent. Never save it as a personal or Cup run.
-    const alpin::test::Pilot Pilot{.91,.13,.3,35.5};
+    const alpin::test::Pilot Pilot{.91,.13,.3,33.5};
     alpin::State S(ReferenceFrames.front());
     DemoRival.push_back(S);
     while(!S.done&&!S.dnf&&!S.contacts&&!S.misses){
@@ -36,6 +36,11 @@ void AAlpinRacer::PrepareDuel(){
 }
 const Run& AAlpinRacer::TVOpponent(FString& Name) const {
     if(Mode==Phase::Replay&&ReferenceReplay){
+        static const bool Technique=FParse::Param(FCommandLine::Get(),TEXT("AlpinTechnique"));
+        if(Technique&&!Driver&&!alpin::Original&&!DemoRival.empty()){
+            Name=TEXT("SPÄTES EINLENKEN");
+            return DemoRival;
+        }
         Name=Best.empty()?TEXT("TESTPILOT"):TEXT("BESTZEIT");
         return Best.empty()?DemoRival:Best;
     }
@@ -43,7 +48,7 @@ const Run& AAlpinRacer::TVOpponent(FString& Name) const {
         Name=ReviewName;
         return ReviewRival;
     }
-    Name=Online.empty()?TEXT("BESTZEIT"):alpin::Practice?TEXT("REFERENZ"):TEXT("CUP-GEIST");
+    Name=Online.empty()?TEXT("BESTZEIT"):CupGhostName.IsEmpty()?FString(TEXT("REFERENZ")):CupGhostName;
     return Online.empty()?Best:Online;
 }
 void AAlpinRacer::TeamRadio(){

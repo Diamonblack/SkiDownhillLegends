@@ -11,6 +11,7 @@
   <a href="#race-from-source">Build from source</a> &nbsp; · &nbsp;
   <a href="#race-tv">Race TV</a> &nbsp; · &nbsp;
   <a href="#controls">Controls</a> &nbsp; · &nbsp;
+  <a href="https://github.com/Diamonblack/SkiDownhillLegends/wiki">Wiki (DE)</a> &nbsp; · &nbsp;
   <a href="#deutsch">Deutsch</a> &nbsp; · &nbsp;
   <a href="https://github.com/Diamonblack/SkiDownhillLegends/issues/new">Share your time</a>
 </p>

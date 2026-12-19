@@ -32,7 +32,12 @@ partial class SkiMenu : Window
         new Course("Lauberhorn","Lauberhorn","Wengen","CH","4.450 m   ·   44 Tore"),
         new Course("LauberhornKurz","Lauberhorn kurz","Wengen","CH","2.720 m   ·   28 Tore"),
         new Course("LaVolata","La Volata","Val di Fassa","IT","2.274 m   ·   33 Tore"),
-        new Course("Sonnenjoch","Sonnenjoch","Tagescup","", "1.440 m   ·   20 Tore")
+        new Course("Sonnenjoch","Sonnenjoch","Tagescup","", "1.440 m   ·   20 Tore"),
+        new Course("Saslong24","Saslong 2024","Gröden","IT","3.346 m   ·   38 Tore"),
+        new Course("Stelvio24","Stelvio 2024","Bormio","IT","3.442 m   ·   39 Tore"),
+        new Course("Beaver25","Birds of Prey 2025","Beaver Creek","US","2.280 m   ·   32 Tore"),
+        new Course("Streif25","Streif 2025","Kitzbühel","AT","3.312 m   ·   31 Tore"),
+        new Course("LaVolata1","La Volata I","Val di Fassa","IT","2.274 m   ·   33 Tore")
     };
     readonly Course[] original = {
         new Course("SC16Gro","Gröden","Saslong","IT","36 Tore"),
@@ -106,6 +111,8 @@ partial class SkiMenu : Window
         }
         Row(0,"\uE7FC","Modus");Row(1,"\uE77B","Fahrer");Row(2,"\uE706","Wetter");
         Btn("Course").Click+=(s,e)=>ChooseCourse();
+        selected[0]=Array.FindIndex(modern,c=>c.Id=="Stelvio");
+        InitCup();
         Btn("Help").Click+=(s,e)=>Controls();
         Btn("Back").Click+=(s,e)=>Dismiss();
         Btn("Play").Click+=(s,e)=>Launch(false);
@@ -208,6 +215,7 @@ partial class SkiMenu : Window
         for(int i=0;i<Courses.Length;i++){
             int n=i;var item=Courses[n];
             Option(item.Title,item.Stats,item==Race,()=>selected[Group]=n);
+            if(Courses.Length>10)((Button)options.Children[i]).Height=34;
         }
     }
     void ChooseSetting(int index,string name) {

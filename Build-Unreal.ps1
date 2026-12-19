@@ -6,7 +6,7 @@ param([string]$EngineRoot = 'E:\Epic Games\UE_5.9', [switch]$Run, [switch]$Smoke
     [ValidateSet('Auto','Legacy','Modern')][string]$RacingMode='Auto',
     [ValidateSet('Classic','Sport','Woman','Alpin')][string]$Rider='Classic',
     [ValidatePattern('^[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}$')][string]$SkiSetup,
-    [ValidateSet('Sun','Ice','Snow','ExtremeIce')][string]$Weather='Sun')
+    [ValidateSet('Sun','Ice','Snow','ExtremeIce')][string]$Weather='Sun', [switch]$Technique)
 $ErrorActionPreference='Stop'
 if(!$PSBoundParameters.ContainsKey('Piste')){
     if($RacingMode -eq 'Legacy'){$Piste='SC16Gro'}
@@ -21,6 +21,18 @@ if($RacingMode -eq 'Legacy' -and $Rider -eq 'Alpin'){
 }
 Write-Output "ALPIN_START mode=$RacingMode course=$Piste rider=$Rider"
 $skiOptions=' -SkiWeather='+$Weather+' -RacingMode='+$RacingMode
+if($Technique){
+    if($RacingMode -ne 'Modern' -or $Piste -like 'SC16*' -or $Piste -eq 'Sonnenjoch' -or $SkiSetup -or $Weather -ne 'Sun'){
+        throw 'Technique requires a Modern training layout, default skis and Sun.'
+    }
+    $referenceKey=if($Piste -eq 'Stelvio'){'Stelvio-geo1'}else{$Piste}
+    foreach($line in 'late','cut-press'){
+        if(!(Test-Path -LiteralPath "$PSScriptRoot\Saved\Test\$referenceKey-$line-sc8.run")){
+            throw "Missing $referenceKey-$line-sc8.run. Run Tools\PhysicsTest.ps1 first."
+        }
+    }
+    $skiOptions+=' -AlpinTechnique -AlpinGroundInfo'
+}
 if($Procedural -and $Piste -like 'SC16*'){throw 'Procedural scenery requires a built-in Modern course.'}
 $sourceOnly = $Procedural -or ($Piste -notlike 'SC16*' -and !(Test-Path "$PSScriptRoot\Content\AlpinKit") -and
     !(Test-Path "$PSScriptRoot\Content\SC16World2027"))
@@ -133,9 +145,14 @@ try {
         $cmd = Join-Path $EngineRoot 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
         $proc=Start-Process -FilePath $cmd -ArgumentList ('"'+$project+'" /Engine/Maps/Entry -game -nullrhi -NoSound -unattended -NoSplash -NoLiveCoding -NoP4 -NoAnalytics -AlpinSmoke -Piste='+$Piste+' -Rider='+$Rider+$skiOptions+' -abslog="'+$log+'"') -PassThru -WindowStyle Hidden
         if(!$proc.WaitForExit(240000)){$proc.Kill(); throw "Unreal smoke timeout, see $log"}
-        $name=if($Piste -eq 'Sonnenjoch'){'sonnenjoch-sc6'}else{$Piste}
+        $name=if($Piste -eq 'Sonnenjoch'){'sonnenjoch-sc8'}else{$Piste}
         if($proc.ExitCode -ne 0 -or !(Select-String -Path $log -Pattern "ALPIN_SMOKE_OK .*course=$name\s*$" -Quiet)){throw "Smoke failed. ExitCode $($proc.ExitCode), see $log"}
         if(!(Select-String -Path $log -SimpleMatch "ALPIN_MODE $RacingMode " -Quiet)){throw "Mode mismatch, see $log"}
+        if($Technique -and (!(Select-String -Path $log -SimpleMatch 'ALPIN_TECHNIQUE_OK ' -Quiet) -or
+            !(Select-String -Path $log -SimpleMatch 'ALPIN_REVIEW_OK ' -Quiet) -or
+            !(Select-String -Path $log -SimpleMatch 'ALPIN_PHYSICS SC8 hz=100 ski=33-33-34 weather=0 ' -Quiet))){
+            throw "Technique test failed, see $log"
+        }
         if($sourceOnly -and !(Select-String -Path $log -SimpleMatch 'ALPIN_PROCEDURAL_OK ' -Quiet)){throw "Procedural check failed, see $log"}
         if($sourceOnly -and $model -and $skiOptions.Contains(' -AlpinRemaster') -and
             !(Select-String -Path $log -SimpleMatch "model=$model slots=13" -Quiet)){throw "Rider mismatch, see $log"}

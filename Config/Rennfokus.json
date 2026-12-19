@@ -1,0 +1,14 @@
+{
+  "venue": "Bormio",
+  "course": "Stelvio",
+  "mode": "Modern",
+  "discipline": "DH",
+  "trainingDates": ["2026-12-26", "2026-12-27"],
+  "raceStart": "2026-12-28T11:30:00+01:00",
+  "fisSeason": 2027,
+  "fisCodex": "0024",
+  "fisUrl": "https://www.fis-ski.com/DB/general/event-details.html?eventid=62997&racecodex=0024&seasoncode=2027&sectorcode=AL",
+  "checkedOn": "2026-12-19",
+  "referenceDate": "2026-02-07",
+  "raceGatesConfirmed": false
+}

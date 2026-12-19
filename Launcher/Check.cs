@@ -18,9 +18,11 @@ partial class SkiMenu
         using(var stream=File.Create(Path.Combine(Root,@"Saved\Menu",file+".png"))) png.Save(stream);
     }
     public void Check(bool smoke) {
-        if(Arguments(false)!="-RacingMode Modern -Piste Saslong -Rider Classic -Weather Sun -Run")throw new Exception("Default");
+        if(Arguments(false)!="-RacingMode Modern -Piste "+Race.Id+" -Rider Classic -Weather Sun -Run")throw new Exception("Default");
         if(smoke)Console.WriteLine(RunBuild(Arguments(false).Replace(" -Run"," -Smoke")));
         Preview("Start");
+        if(!ValidAddress(LocalCup)||!ValidAddress("https://cup.example.com")||ValidAddress("http://cup.example.com")||ValidAddress("https://domain.invalid/path"))throw new Exception("Cup URL");
+        AccountPanel();Preview("Cup");Dismiss();
         Btn("Course").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Preview("Strecken");
         ((Button)options.Children[4]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

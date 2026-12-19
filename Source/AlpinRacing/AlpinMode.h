@@ -4,6 +4,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/HUD.h"
 #include "Core/RaceSim.h"
+#include "Core/RaceInput.h"
 #include "AlpinMode.generated.h"
 
 struct FAlpinOriginalWorld;
@@ -49,9 +50,13 @@ private:
     alpin::State Live,Shown;
     alpin::MotionDriver Driver{};
     double Carry=0,Countdown=0;
+    double RaceWallStart=0;
     int32 ReplayFrame=0;
     bool ShowGhost=true,Daily=true,BoardVisible=false,NearCam=false,HasRecord=false;
-    FString Url,Alias,Message,Board;
+    FString Url,Alias,Message,Board,CupToken,CupTicket,CupGhostName;
+    int32 MarkedBytes=0,PendingMarks=0;
+    bool Submitting=false,QueueSubmit=false;
+    void LoadCup();
     bool CaptureRun=false,ReplayPaused=false,ReferenceReplay=false;
     bool ShowGround=false;
     bool TV=true,ClassicTV=true,Lines=true,Radio=true,Slow=false,Simulated=false;
@@ -65,6 +70,10 @@ private:
     void TeamRadio();
     TSharedPtr<struct FDownhillMix> DownhillMix;
     void UpdateRaceAudio();
+    bool TechniqueFeedbackEnabled=true;
+    float LastHapticAmplitude=0.f;
+    bool TechniqueAirborne=false;
+    double TechniqueFeedbackTime=0.;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     struct FGateWing {
         TWeakObjectPtr<UInstancedStaticMeshComponent> Mesh;
@@ -81,9 +90,16 @@ private:
     alpin::sc::Ski CustomSki{};
     bool HasCustom=false;
     float StickX=0,StickY=0;
+    alpin::TimedInput TimedControls;
+    TSharedPtr<class IInputProcessor> RaceInputProcessor;
+    FDelegateHandle ApplicationFocusHandle;
+    bool RaceInputFocused=true;
+    void OnApplicationFocusChanged(bool Active);
+    void RemoveTimedInput();
     std::string Tape;
     std::vector<alpin::State> Previous,Best,Online,ReferenceFrames,LiveTrail;
     alpin::SectorReview Analysis;
+    alpin::SectorReview ReplayTurn;
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
     UPROPERTY() TObjectPtr<UStaticMesh> Box;
     UPROPERTY() TObjectPtr<UStaticMesh> Ball;

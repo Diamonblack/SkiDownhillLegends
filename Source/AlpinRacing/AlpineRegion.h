@@ -10,13 +10,21 @@ class FAlpineRegion {
     UMaterialInterface* Timber=nullptr;
     FString Course;
     double End=0.;
+    double RasterLength=0.;
     int32 Altitude=0;
+    float SunElevation=0.f, SunRayYaw=0.f;
+    bool DetailEnabled=false;
+    int32 DetailSeed=0;
     struct FSample { double Z, Woods, Town; };
     FSample Sample(double X,double Y) const;
 public:
     int32 StartAltitude() const { return Altitude; }
     bool Load(const FString& Key,double Runout);
     bool Ready() const { return Grid.Num()!=0; }
+    bool HasWinterSun() const { return Ready()&&SunElevation>0.f; }
+    FRotator SunDirection() const { return FRotator(-SunElevation,SunRayYaw,0.); }
+    bool Detailed() const { return DetailEnabled&&Ready(); }
+    int32 ForestSeed() const { return DetailSeed; }
     double Height(double X,double Y) const;
     double Density(double X,double Y) const;
     FVector Seam(double X,int Side) const;

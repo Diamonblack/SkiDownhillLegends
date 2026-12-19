@@ -4,9 +4,10 @@ public class AlpinRacing : ModuleRules
 {
     public AlpinRacing(ReadOnlyTargetRules Target) : base(Target)
     {
+        if(Target.Platform==UnrealTargetPlatform.Win64)PublicSystemLibraries.Add("Crypt32.lib");
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] {
-            "Core", "CoreUObject", "Engine", "InputCore", "SlateCore", "HTTP", "Json", "ProceduralMeshComponent"
+            "Core", "CoreUObject", "Engine", "InputCore", "Slate", "SlateCore", "HTTP", "Json", "ProceduralMeshComponent"
         });
     }
 }

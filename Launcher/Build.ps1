@@ -7,14 +7,14 @@ $wpf=Join-Path $framework 'WPF'
 $exe=Join-Path $root 'Ski Downhill Legends.exe'
 $flags=@('/nologo','/optimize+',"/win32icon:$PSScriptRoot\Alpine.ico",
     "/resource:$PSScriptRoot\Menu.xaml,Menu.xaml","/resource:$PSScriptRoot\Downhill.png,Downhill.png",
-    "/r:$wpf\WindowsBase.dll","/r:$wpf\PresentationFramework.dll","/r:$wpf\PresentationCore.dll","/r:$framework\System.Xaml.dll")
+    "/r:$framework\System.Security.dll","/r:$wpf\WindowsBase.dll","/r:$wpf\PresentationFramework.dll","/r:$wpf\PresentationCore.dll","/r:$framework\System.Xaml.dll")
 if($Check -or $Smoke){
     $preview=Join-Path $root 'Saved\Menu'
     [void][IO.Directory]::CreateDirectory($preview)
     $flags+='/target:exe','/main:MenuCheck',"$PSScriptRoot\Check.cs"
     $exe=Join-Path $root 'MenuCheck.exe'
 } else {$flags+='/target:winexe'}
-& "$framework\csc.exe" "/out:$exe" @flags "$PSScriptRoot\Menu.cs"
+& "$framework\csc.exe" "/out:$exe" @flags "$PSScriptRoot\Menu.cs" "$PSScriptRoot\Cup.cs"
 if($LASTEXITCODE -ne 0){throw "csc.exe ExitCode $LASTEXITCODE"}
 if($Check -or $Smoke){
     try{

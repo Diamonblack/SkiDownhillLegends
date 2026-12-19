@@ -15,3 +15,15 @@ Remaster2027 archives, third-party rider models, equipment, textures, logos and 
 [SkiContact.pcm](Content/Alpine/Data/SkiContact.pcm) uses excerpts from [Alpine_ski_POV - - Stereo Out.wav](https://freesound.org/people/Lydmakeren/sounds/567839/) by Lydmakeren, released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The 50–59 s and 98–107 s excerpts were filtered and recombined into two stereo loops for ski glide and edge contact.
 
 The menu uses the project owner's supplied recording of “Alpine Velocity” (artist metadata: oceanicsheaf), converted to MP3. The code license does not apply to this music.
+
+### Start and finish area
+
+The stereo cues in [Venue](Content/Alpine/Data/Venue/) use edited excerpts from these CC0 recordings on Freesound.
+
+- [applause.wav](https://freesound.org/people/cognito%20perceptu/sounds/57587/) by cognito perceptu
+- [072510_crowd_applause_05.wav](https://freesound.org/people/moxobna/sounds/102104/) by moxobna
+- [Local Football Crowd Cheering](https://freesound.org/people/Eightmate/sounds/752672/) by Eightmate
+- [Locking in skiing shoes](https://freesound.org/people/13GPanska_Lakota_Jan/sounds/378358/) by 13GPanska_Lakota_Jan
+- [Alpine_ski_POV - - Stereo Out.wav](https://freesound.org/people/Lydmakeren/sounds/567839/) by Lydmakeren
+
+The cues combine filtered, layered recordings with synthesized start-gate resonance. The original announcements were synthesized locally with Piper using [Thorsten](https://huggingface.co/rhasspy/piper-voices/blob/main/de/de_DE/thorsten/medium/MODEL_CARD) and [Paola](https://huggingface.co/rhasspy/piper-voices/blob/main/it/it_IT/paola/medium/MODEL_CARD). The stadium voice uses band limiting, saturation and delayed reflections. No voice models are included.

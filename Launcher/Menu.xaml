@@ -97,6 +97,7 @@
     </Border>
   </Grid>
   <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Margin="0,18,20,0">
+    <Button x:Name="Cup" Content="Online-Cup" Height="35" Padding="16,0" Margin="3,0" Background="#DB123D5C"/>
     <Button x:Name="Min" Style="{StaticResource mini}" ToolTip="Minimieren"><TextBlock HorizontalAlignment="Center" Text="&#xE921;"/></Button>
     <Button x:Name="Max" Style="{StaticResource mini}" ToolTip="Vollbild (F11)"><TextBlock HorizontalAlignment="Center" Text="&#xE740;"/></Button>
     <Button x:Name="Quit" Style="{StaticResource mini}" ToolTip="Schließen"><TextBlock HorizontalAlignment="Center" Text="&#xE8BB;"/></Button>
