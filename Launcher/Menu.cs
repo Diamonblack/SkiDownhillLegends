@@ -74,7 +74,19 @@ partial class SkiMenu : Window
     static TextBlock Glyph(string glyph,double size) {
         var t=Text(glyph,size,"#A6D8F5"); t.FontFamily=new FontFamily("Segoe MDL2 Assets");return t;
     }
+    readonly MediaPlayer music=new MediaPlayer();
+    void StartMusic() {
+        var path=Path.Combine(Root,@"Launcher\Alpine Velocity.mp3");
+        if(!File.Exists(path))return;
+        music.Volume=.32;
+        music.MediaEnded+=(s,e)=>{music.Position=TimeSpan.Zero;music.Play();};
+        music.MediaFailed+=(s,e)=>System.Diagnostics.Debug.WriteLine(e.ErrorException);
+        music.Open(new Uri(path));
+        music.Play();
+    }
     public SkiMenu() {
+        ContentRendered+=(s,e)=>StartMusic();
+        Closed+=(s,e)=>music.Close();
         Title="Ski Downhill Legends";
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.CanMinimize;
         WindowStartupLocation=WindowStartupLocation.CenterScreen; Background=Ink("#041529");
@@ -285,9 +297,11 @@ partial class SkiMenu : Window
         options.Children.Add(new ProgressBar{IsIndeterminate=true,Height=6,Margin=new Thickness(0,30,0,20),Foreground=Ink("#FF5726"),Background=Ink("#164060"),BorderThickness=new Thickness(0)});
         options.Children.Add(Text("Unreal bereitet die Strecke vor.\nBeim ersten Start kann das einige Minuten dauern.",17,"#B2D7E8"));
         try {
+            music.Pause();
             await Task.Run(()=>RunBuild(args));
             busy=false;Close();
         } catch(Exception ex) {
+            if(music.Source!=null)music.Play();
             busy=false;Btn("Back").Visibility=Visibility.Visible;Btn("Quit").IsEnabled=true;
             Panel("START FEHLGESCHLAGEN",Btn("Play"));
             var msg=Text(ex.Message,17,"#FFE6CB");msg.TextWrapping=TextWrapping.Wrap;options.Children.Add(msg);

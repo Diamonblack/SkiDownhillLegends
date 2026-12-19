@@ -62,6 +62,9 @@ private:
     void PrepareDuel();
     void TVCamera();
     void TeamRadio();
+    TSharedPtr<struct FDownhillMix> DownhillMix;
+    void UpdateRaceAudio();
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     struct FGateWing {
         TWeakObjectPtr<UInstancedStaticMeshComponent> Mesh;
         int32 Index;

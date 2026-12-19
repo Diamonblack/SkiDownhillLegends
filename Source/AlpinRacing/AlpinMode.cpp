@@ -660,6 +660,7 @@ void AAlpinRacer::Tick(float DeltaSeconds){
     }
     Shown=Mode==Phase::Replay?FramesToPlay[ReplayFrame]:Live;
     if(Mode==Phase::Replay&&ReferenceReplay&&TV&&Best.empty()&&!Simulated)PrepareDuel();
+    UpdateRaceAudio();
     TeamRadio();
     PlaceRacer(0,&Shown);
     const auto& Ghost=Online.empty()?Best:Online;
