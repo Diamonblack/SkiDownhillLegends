@@ -1,6 +1,7 @@
 #pragma once
 #include "RaceSim.h"
 #include <array>
+#include <deque>
 
 namespace alpin {
 // Only the fraction of a rendered frame after the countdown belongs to
@@ -41,42 +42,39 @@ inline sc::Control raceControl(bool left,bool right,bool tuck,bool brake,bool pr
     return input;
 }
 
-// Store button transitions between rendered frames and consume them at the
-// fixed simulation boundary. Slate callbacks and the consumer run on the game
-// thread, so this needs no lock or cross-thread clock assumptions.
+// Slate gives each event a monotonic creation timestamp. Keep aliases as
+// distinct keys so releasing an arrow cannot cancel a still-held WASD key.
 struct TimedInput {
-    enum Button : uint8_t { Left,Right,Up,W,Down,S,Space,Reset,Start,Pause,Ghost,Ground,Forward,Backward,Camera,Review,SkipJump,SlowMotion,TV,Radio,Count };
-    std::array<bool,Count> down{};
-    std::array<bool,Count> pressed{};
-    std::array<bool,Count> released{};
-    float stickX=0,stickY=0,leftTrigger=0,rightTrigger=0;
-    void key(Button key,bool value){
-        const auto i=size_t(key);
-        if(value!=down[i]){down[i]=value;(value?pressed:released)[i]=true;}
+    enum Channel : uint8_t { Left,Right,Up,Down,A,D,W,S,Space,PadPress,StickX,StickY,RT,LT,Count };
+    struct Event {double time; Channel channel; float value;};
+    std::array<float,Count> held{};
+    std::deque<Event> pending;
+    void push(double seconds,Channel channel,float value){
+        if(!std::isfinite(seconds)||!std::isfinite(value)||channel>=Count)return;
+        Event event{seconds,channel,std::clamp(value,-1.f,1.f)};
+        if(pending.empty()||seconds>=pending.back().time)pending.push_back(event);
+        else pending.insert(std::upper_bound(pending.begin(),pending.end(),seconds,
+            [](double at,const Event& e){return at<e.time;}),event);
     }
-    void axis(float& slot,float value){if(std::isfinite(value))slot=std::clamp(value,-1.f,1.f);}
-    bool held(Button key)const{return down[size_t(key)];}
-    bool hit(Button key)const{return pressed[size_t(key)];}
-    bool consume(Button key){auto& value=pressed[size_t(key)];const bool result=value;value=false;return result;}
-    void discardButtons(){pressed.fill(false);released.fill(false);}
-    void clearEdges(){pressed.fill(false);released.fill(false);}
-    void releaseAll(){down.fill(false);pressed.fill(false);released.fill(false);stickX=stickY=leftTrigger=rightTrigger=0;}
-    sc::Control sample(bool focused=true){
-        if(!focused){releaseAll();return {};}
-        const bool left=held(Left);
-        const bool right=held(Right);
-        const bool tuck=held(Up);
-        const bool brake=held(Down);
-        const auto input=raceControl(left,right,tuck,brake,held(Space),
-            stickX,stickY,rightTrigger,leftTrigger);
-        clearEdges();
-        return input;
+    void releaseAll(){pending.clear();held.fill(0.f);}
+    void sync(){
+        for(const Event& e:pending)held[e.channel]=e.value;
+        pending.clear();
+    }
+    sc::Control sampleThrough(double stepEnd){
+        while(!pending.empty()&&pending.front().time<=stepEnd+1.e-9){
+            const auto& e=pending.front();
+            held[e.channel]=e.value;
+            pending.pop_front();
+        }
+        return raceControl(held[Left]||held[A],held[Right]||held[D],held[Up]||held[W],
+                           held[Down]||held[S],held[Space]||held[PadPress],
+                           held[StickX],held[StickY],held[RT],held[LT]);
     }
 };
-
-// Convert a wall-time event into the first fixed 100 Hz tick at or after it.
-inline int64_t timedInputTick(double eventSeconds,double raceStartSeconds){
-    if(!std::isfinite(eventSeconds)||!std::isfinite(raceStartSeconds))return 0;
-    return std::max<int64_t>(0,int64_t(std::ceil((eventSeconds-raceStartSeconds)*Hz-1.e-9)));
+// End of step i in the same clock as the events. Subtract the fractional
+// remainder so a frame containing several ticks cannot backdate input.
+inline double stepBoundary(double frameEnd,double carry,int due,int i){
+    return frameEnd-carry-(due-1-i)*Dt;
 }
 }

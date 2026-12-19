@@ -152,9 +152,8 @@ void robustness(std::ostream& out,const Frames& frames,const test::Pilot& pilot,
 }
 
 // A single steering pulse with press and release halfway between whole
-// milliseconds. No assumed hardware latency. A frame sample feeds every due
-// tick, as in live play. The comparison model consumes timestamped events
-// only through the end of each tick, including frames with zero due ticks.
+// milliseconds. Compare the old frame poll with the production SC8 queue.
+// No assumed hardware latency. Frames with no due tick still deliver events.
 void sampling(std::ostream& out){
     static_assert(Hz==100);
     for(int width:{10,30,100})for(int fps:{60,144,240}){
@@ -162,21 +161,26 @@ void sampling(std::ostream& out){
         for(int phase=0;phase<1000;++phase){
             const int on=phase*1000+500,off=on+width*1000;
             const int stamps[]={on,off};
-            int delivered=0,consumed=0;
+            int delivered=0;
+            TimedInput queue;
             bool mismatch=false;
             int tick=0,count=0,first=0,queued=0,firstQueued=0;
             double carry=0,wait=0;
             for(int frame=1;frame<=fps*2;++frame){
-                while(delivered<2&&stamps[delivered]*fps<=frame*1000000)++delivered;
+                const double now=double(frame)/fps;
+                while(delivered<2&&stamps[delivered]*fps<=frame*1000000){
+                    queue.push(stamps[delivered]*1.e-6,TimedInput::D,delivered?0.f:1.f);
+                    ++delivered;
+                }
                 const bool polled=delivered==1;
                 const int due=raceSteps(1.f/fps,wait,carry);
                 for(int i=0;i<due;++i){
                     ++tick;
                     if(polled){++count;if(!first)first=tick;}
-                    while(consumed<delivered&&stamps[consumed]*Hz<=tick*1000000)++consumed;
+                    const bool held=queue.sampleThrough(stepBoundary(now,carry,due,i)).digital>0;
                     const bool ideal=on*Hz<=tick*1000000&&tick*1000000<off*Hz;
-                    if(consumed==1){++queued;if(!firstQueued)firstQueued=tick;}
-                    mismatch|=(consumed==1)!=ideal;
+                    if(held){++queued;if(!firstQueued)firstQueued=tick;}
+                    mismatch|=held!=ideal;
                 }
             }
             assert(tick==2*Hz&&queued==width/10&&firstQueued==phase/10+1);

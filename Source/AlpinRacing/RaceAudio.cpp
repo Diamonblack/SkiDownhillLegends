@@ -321,7 +321,7 @@ void AAlpinRacer::UpdateRaceAudio(){
 #endif
     if(!Mix.Player.IsValid())Mix.Player=UGameplayStatics::SpawnSound2D(this,Wave,.82f);
     const float Target=FeedbackActive?FMath::Clamp(.10f*EdgeTone+.08f*ReleaseTone+
-        .16f*FMath::Max(Feedback.landing,S.grounded?S.impact:0.f),0.f,.22f):0.f;
+        .16f*FMath::Max(Feedback.landing,S.grounded?float(S.impact):0.f),0.f,.22f):0.f;
     if(auto* PC=Cast<APlayerController>(GetController())){
         if(LastHapticAmplitude>0.f||Target>.005f){
             PC->SetHapticsByValue(.72f,Target,EControllerHand::Left);PC->SetHapticsByValue(.72f,Target,EControllerHand::Right);

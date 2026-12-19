@@ -50,7 +50,7 @@ private:
     alpin::State Live,Shown;
     alpin::MotionDriver Driver{};
     double Carry=0,Countdown=0;
-    double RaceWallStart=0;
+    double LastRaceFrame=0;
     int32 ReplayFrame=0;
     bool ShowGhost=true,Daily=true,BoardVisible=false,NearCam=false,HasRecord=false;
     FString Url,Alias,Message,Board,CupToken,CupTicket,CupGhostName;
@@ -73,7 +73,6 @@ private:
     bool TechniqueFeedbackEnabled=true;
     float LastHapticAmplitude=0.f;
     bool TechniqueAirborne=false;
-    double TechniqueFeedbackTime=0.;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     struct FGateWing {
         TWeakObjectPtr<UInstancedStaticMeshComponent> Mesh;

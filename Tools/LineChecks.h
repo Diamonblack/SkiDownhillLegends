@@ -2,6 +2,7 @@
 #include "TrainingPilot.h"
 #include "CompetitionChecks.h"
 #include "ReviewChecks.h"
+#include "InputChecks.h"
 #include <fstream>
 #include <iomanip>
 
@@ -88,6 +89,7 @@ inline void checkLines(std::ostream& rates){
     assert(cut.slipDistance<centre.slipDistance);
     assert(!cut.marks.empty()&&pressed.finish.flyTime<cut.finish.flyTime&&pressed.finish.time<cut.finish.time);
     checkReview(prefix,late.tape,pressed.tape);
+    checkTimedRace(pressed.inputs,pressed.tape,pressed.finish);
     checkFrameGroups(late.inputs,late.tape,late.finish,&rates,"late");
     checkFrameGroups(cut.inputs,cut.tape,cut.finish,&rates,"cut");
     checkFrameGroups(pressed.inputs,pressed.tape,pressed.finish,&rates,"cut_press");

@@ -47,54 +47,39 @@ class FAlpinRaceInputProcessor final : public IInputProcessor {
 public:
     explicit FAlpinRaceInputProcessor(alpin::TimedInput& Input):Controls(Input){}
     void Tick(float,FSlateApplication&,TSharedRef<ICursor>) override{}
-    bool HandleKeyDownEvent(FSlateApplication&,const FKeyEvent& Event) override{return Key(Event.GetKey(),true);}
-    bool HandleKeyUpEvent(FSlateApplication&,const FKeyEvent& Event) override{return Key(Event.GetKey(),false);}
+    bool HandleKeyDownEvent(FSlateApplication&,const FKeyEvent& Event) override{
+        if(!Event.IsRepeat())Read(Event,Event.GetKey(),1.f);
+        return false;
+    }
+    bool HandleKeyUpEvent(FSlateApplication&,const FKeyEvent& Event) override{
+        Read(Event,Event.GetKey(),0.f);
+        return false;
+    }
     bool HandleAnalogInputEvent(FSlateApplication&,const FAnalogInputEvent& Event) override{
-        const FKey Key=Event.GetKey();const float Value=Event.GetAnalogValue();
-        if(Key==EKeys::Gamepad_LeftX)Controls.axis(Controls.stickX,Value);
-        else if(Key==EKeys::Gamepad_LeftY)Controls.axis(Controls.stickY,Value);
-        else if(Key==EKeys::Gamepad_LeftTriggerAxis)Controls.axis(Controls.leftTrigger,Value);
-        else if(Key==EKeys::Gamepad_RightTriggerAxis)Controls.axis(Controls.rightTrigger,Value);
-        else return false;
+        Read(Event,Event.GetKey(),Event.GetAnalogValue());
         return false;
     }
 private:
     alpin::TimedInput& Controls;
-    bool Key(FKey Key,bool Down){
-        using B=alpin::TimedInput::Button;
-        if(Key==EKeys::Left||Key==EKeys::A)Controls.key(B::Left,Down);
-        else if(Key==EKeys::Right||Key==EKeys::D)Controls.key(B::Right,Down);
-        else if(Key==EKeys::Up){Controls.key(B::Forward,Down);Controls.key(B::Up,Down);}
-        else if(Key==EKeys::W)Controls.key(B::W,Down);
-        else if(Key==EKeys::Down){Controls.key(B::Backward,Down);Controls.key(B::Down,Down);}
-        else if(Key==EKeys::S)Controls.key(B::S,Down);
-        else if(Key==EKeys::SpaceBar||Key==EKeys::Gamepad_FaceButton_Left)Controls.key(B::Space,Down);
-        else if(Key==EKeys::R||Key==EKeys::Gamepad_FaceButton_Right)Controls.key(B::Reset,Down);
-        else if(Key==EKeys::Enter||Key==EKeys::Gamepad_FaceButton_Bottom)Controls.key(B::Start,Down);
-        else if(Key==EKeys::P)Controls.key(B::Pause,Down);
-        else if(Key==EKeys::G)Controls.key(B::Ghost,Down);
-        else if(Key==EKeys::B)Controls.key(B::Ground,Down);
-        else if(Key==EKeys::Enter)Controls.key(B::Start,Down);
-        else if(Key==EKeys::Gamepad_FaceButton_Bottom)Controls.key(B::Start,Down);
-        else if(Key==EKeys::Gamepad_FaceButton_Right)Controls.key(B::Reset,Down);
-        else if(Key==EKeys::Up)Controls.key(B::Forward,Down);
-        else if(Key==EKeys::Down)Controls.key(B::Backward,Down);
-        else if(Key==EKeys::C)Controls.key(B::Camera,Down);
-        else if(Key==EKeys::F)Controls.key(B::Review,Down);
-        else if(Key==EKeys::J)Controls.key(B::SkipJump,Down);
-        else if(Key==EKeys::Y)Controls.key(B::SlowMotion,Down);
-        else if(Key==EKeys::H)Controls.key(B::TV,Down);
-        else if(Key==EKeys::M)Controls.key(B::Radio,Down);
-        else return false;
-        return false;
+    void Read(const FInputEvent& Event,const FKey& Key,float Value){
+        using C=alpin::TimedInput;
+        static const FKey Keys[C::Count]={EKeys::Left,EKeys::Right,EKeys::Up,EKeys::Down,
+            EKeys::A,EKeys::D,EKeys::W,EKeys::S,EKeys::SpaceBar,EKeys::Gamepad_FaceButton_Left,
+            EKeys::Gamepad_LeftX,EKeys::Gamepad_LeftY,EKeys::Gamepad_RightTriggerAxis,EKeys::Gamepad_LeftTriggerAxis};
+        for(int32 I=0;I<C::Count;++I)if(Key==Keys[I]){
+            Controls.push(FPlatformTime::ToSeconds64(Event.GetEventTimestamp()),C::Channel(I),Value);
+            break;
+        }
     }
 };
 }
 void AAlpinRacer::OnApplicationFocusChanged(bool Active){
     RaceInputFocused=Active;
+    LastRaceFrame=0;
+    TimedControls.releaseAll();
     if(!Active){
-        TimedControls.releaseAll();
-        if(Mode==Phase::Running){Mode=Phase::Paused;Carry=0;}
+        if(Mode==Phase::Running)Mode=Phase::Paused;
+        if(Mode==Phase::Ready)Countdown=0;
     }
 }
 void AAlpinRacer::RemoveTimedInput(){
@@ -335,17 +320,15 @@ void AAlpinRacer::BeginPlay(){
 #endif
         }else Message=TEXT("Referenzlauf fehlt");
     }
-    if(alpin::isStelvio()&&!RacingMode::Legacy()&&!FSlateApplication::IsInitialized()){
-        UE_LOG(LogTemp,Error,TEXT("Slate input is unavailable for timed Modern controls"));
-        SetActorTickEnabled(false);FPlatformMisc::RequestExit(false);return;
-    }
-    if(alpin::isStelvio()&&!RacingMode::Legacy()&&!CaptureRun&&FSlateApplication::IsInitialized()){
-        RaceInputProcessor=MakeShared<FAlpinRaceInputProcessor>(TimedControls);
-        FSlateApplication::Get().RegisterInputPreProcessor(RaceInputProcessor,EInputPreProcessorType::PreGame);
-        ApplicationFocusHandle=FSlateApplication::Get().OnApplicationActivationStateChanged().AddUObject(this,&AAlpinRacer::OnApplicationFocusChanged);
-    }
     ShowGround=FParse::Param(FCommandLine::Get(),TEXT("AlpinGroundInfo"));
     CaptureRun=FParse::Param(FCommandLine::Get(),TEXT("AlpinCapture"));
+    if(!Driver&&!CaptureRun&&FSlateApplication::IsInitialized()){
+        auto& Slate=FSlateApplication::Get();
+        RaceInputProcessor=MakeShared<FAlpinRaceInputProcessor>(TimedControls);
+        if(Slate.RegisterInputPreProcessor(RaceInputProcessor,EInputPreProcessorType::PreGame)){
+            ApplicationFocusHandle=Slate.OnApplicationActivationStateChanged().AddUObject(this,&AAlpinRacer::OnApplicationFocusChanged);
+        }else RaceInputProcessor.Reset();
+    }
     TV=!CaptureRun||FParse::Param(FCommandLine::Get(),TEXT("RaceTV"));
     if(!RacingMode::Legacy()&&!alpin::Original)Lines=FParse::Param(FCommandLine::Get(),TEXT("AlpinTechnique"));
     Shot=Mode==Phase::Replay?3:0;
@@ -581,7 +564,7 @@ void AAlpinRacer::LoadBest(){
 }
 void AAlpinRacer::ResetRun(){
     ++EventSerial;CupTicket.Empty();MarkedBytes=PendingMarks=0;Submitting=QueueSubmit=false;
-    TimedControls.releaseAll();RaceWallStart=0;
+    TimedControls.sync();LastRaceFrame=0;
     Live=alpin::State(Selection);Shown=Live;Tape=alpin::header(Selection,Driver);
     Carry=0;Countdown=0;StickX=0;StickY=0;
     Mode=Phase::Ready;HasRecord=false;Message.Empty();BoardVisible=false;
@@ -619,11 +602,6 @@ void AAlpinRacer::FinishRace(){
 void AAlpinRacer::Tick(float DeltaSeconds){
     Super::Tick(DeltaSeconds);
     auto* PC=Cast<APlayerController>(GetController());if(!PC)return;
-    if(alpin::isStelvio()&&!RacingMode::Legacy()&&!CaptureRun&&!RaceInputProcessor&&FSlateApplication::IsInitialized()){
-        RaceInputProcessor=MakeShared<FAlpinRaceInputProcessor>(TimedControls);
-        FSlateApplication::Get().RegisterInputPreProcessor(RaceInputProcessor,EInputPreProcessorType::PreGame);
-        ApplicationFocusHandle=FSlateApplication::Get().OnApplicationActivationStateChanged().AddUObject(this,&AAlpinRacer::OnApplicationFocusChanged);
-    }
 #if !UE_BUILD_SHIPPING
     // Include the normal start-house cues when recording an automated demo.
     if(Mode==Phase::Replay && ReferenceReplay && Countdown>0){
@@ -634,38 +612,10 @@ void AAlpinRacer::Tick(float DeltaSeconds){
         return;
     }
 #endif
-    const bool TimedRaceInput=alpin::isStelvio()&&!RacingMode::Legacy()&&!CaptureRun&&RaceInputProcessor.IsValid();
-    const auto Hit=[PC,this,TimedRaceInput](FKey Key){
-        if(TimedRaceInput){using B=alpin::TimedInput::Button;
-            if(Key==EKeys::R||Key==EKeys::Gamepad_FaceButton_Right)return TimedControls.consume(B::Reset);
-            if(Key==EKeys::Enter||Key==EKeys::Gamepad_FaceButton_Bottom)return TimedControls.consume(B::Start);
-            if(Key==EKeys::P)return TimedControls.consume(B::Pause);
-            if(Key==EKeys::G)return TimedControls.consume(B::Ghost);
-            if(Key==EKeys::B)return TimedControls.consume(B::Ground);
-            if(Key==EKeys::C)return TimedControls.consume(B::Camera);
-            if(Key==EKeys::F)return TimedControls.consume(B::Review);
-            if(Key==EKeys::J)return TimedControls.consume(B::SkipJump);
-            if(Key==EKeys::Y)return TimedControls.consume(B::SlowMotion);
-            if(Key==EKeys::H)return TimedControls.consume(B::TV);
-            if(Key==EKeys::M)return TimedControls.consume(B::Radio);
-            if(Key==EKeys::SpaceBar||Key==EKeys::Gamepad_FaceButton_Left)return TimedControls.hit(B::Space);
-        }
-        return PC->WasInputKeyJustPressed(Key);
-    };
-    const auto Held=[PC,this,TimedRaceInput](FKey Key){
-        if(TimedRaceInput){using B=alpin::TimedInput::Button;
-            if(Key==EKeys::Left||Key==EKeys::A)return TimedControls.held(B::Left);
-            if(Key==EKeys::Right||Key==EKeys::D)return TimedControls.held(B::Right);
-            if(Key==EKeys::Up)return TimedControls.held(B::Up);
-            if(Key==EKeys::W)return TimedControls.held(B::W);
-            if(Key==EKeys::Down)return TimedControls.held(B::Down);
-            if(Key==EKeys::S)return TimedControls.held(B::S);
-            if(Key==EKeys::SpaceBar||Key==EKeys::Gamepad_FaceButton_Left)return TimedControls.held(B::Space);
-        }
-        return PC->IsInputKeyDown(Key);
-    };
-    if(TimedRaceInput&&Hit(EKeys::R)){TimedControls.releaseAll();ResetRun();Countdown=.8;}
-    else if(!TimedRaceInput&&(PC->WasInputKeyJustPressed(EKeys::R)||PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Right))){ResetRun();Countdown=.8;}
+    const bool TimedRaceInput=RaceInputProcessor.IsValid();
+    const auto Hit=[PC](FKey Key){return PC->WasInputKeyJustPressed(Key);};
+    const auto Held=[PC](FKey Key){return PC->IsInputKeyDown(Key);};
+    if(Hit(EKeys::R)||Hit(EKeys::Gamepad_FaceButton_Right)){ResetRun();Countdown=.8;}
     if(Hit(EKeys::G))ShowGhost=!ShowGhost;
     if(Hit(EKeys::B))ShowGround=!ShowGround;
     if(Hit(EKeys::C)){
@@ -768,45 +718,37 @@ void AAlpinRacer::Tick(float DeltaSeconds){
         if(I<Count){ReplayFrame=I;Carry=0;Message.Empty();}
         else Message=TEXT("Kein weiterer Sprung");
     }
-    if((TimedRaceInput?Hit(EKeys::Enter):(PC->WasInputKeyJustPressed(EKeys::Enter)||PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom)))&&(Mode==Phase::Ready||Mode==Phase::Result||Mode==Phase::Replay)){
-        TimedControls.releaseAll();
+    if((Hit(EKeys::Enter)||Hit(EKeys::Gamepad_FaceButton_Bottom))&&(Mode==Phase::Ready||Mode==Phase::Result||Mode==Phase::Replay)){
         ResetRun();Countdown=2.5;
     }
     int32 Steps=0;
     const bool ModernLive=!Driver&&(Mode==Phase::Running||(Mode==Phase::Ready&&Countdown>0));
-    if(TimedRaceInput&&ModernLive&&Mode==Phase::Ready&&Countdown>0){
-        const double Now=FPlatformTime::Seconds();
-        if(Countdown<=DeltaSeconds)RaceWallStart=Now+Countdown;
+    const double FrameEnd=FPlatformTime::ToSeconds64(FPlatformTime::Cycles64());
+    if(!ModernLive){
+        LastRaceFrame=0;
+        TimedControls.sync(); // discard paused transitions, preserve held inputs
     }
     if(ModernLive&&!CaptureRun){
-        const double PreviousCountdown=Countdown;
-        Steps=alpin::raceSteps(DeltaSeconds,Countdown,Carry);
-        if(Countdown==0.&&Mode==Phase::Ready){
-            if(TimedRaceInput)RaceWallStart=FPlatformTime::Seconds()-DeltaSeconds+PreviousCountdown;
-            Mode=Phase::Running;Cup(TEXT("start"));
-        }
-        if(TimedRaceInput&&Mode==Phase::Running&&RaceWallStart>0){
-            const int64 Target=alpin::timedInputTick(FPlatformTime::Seconds(),RaceWallStart);
-            Steps=FMath::Clamp<int64>(Target-Live.tick,0,alpin::Hz*2);
-            Carry=0;
-        }
+        const double Elapsed=TimedRaceInput&&LastRaceFrame>0?FrameEnd-LastRaceFrame:double(DeltaSeconds);
+        LastRaceFrame=FrameEnd;
+        Steps=alpin::raceSteps(Elapsed,Countdown,Carry);
+        if(Countdown==0.&&Mode==Phase::Ready){Mode=Phase::Running;Cup(TEXT("start"));}
     }else if(Countdown>0&&Mode==Phase::Ready){
         Countdown-=DeltaSeconds;
         if(Countdown<=0){Countdown=0;Mode=Phase::Running;}
     }
-    const bool Tuck=TimedRaceInput?(TimedControls.held(alpin::TimedInput::Up)||TimedControls.held(alpin::TimedInput::W)||TimedControls.held(alpin::TimedInput::Forward)):(Held(EKeys::Up)||Held(EKeys::W));
-    const bool Brake=TimedRaceInput?(TimedControls.held(alpin::TimedInput::Down)||TimedControls.held(alpin::TimedInput::S)||TimedControls.held(alpin::TimedInput::Backward)):(Held(EKeys::Down)||Held(EKeys::S));
-    const float LeftTrigger=TimedRaceInput?TimedControls.leftTrigger:PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis);
-    const float RightTrigger=TimedRaceInput?TimedControls.rightTrigger:PC->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis);
-    const float PadY=TimedRaceInput?TimedControls.stickY:PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY);
+    const bool Tuck=Held(EKeys::Up)||Held(EKeys::W);
+    const bool Brake=Held(EKeys::Down)||Held(EKeys::S);
+    const float LeftTrigger=PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis);
+    const float RightTrigger=PC->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis);
+    const float PadY=PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY);
     alpin::sc::Control Input;
-    if(!Driver){
+    if(!Driver&&!TimedRaceInput){
         Input=alpin::raceControl(
-            TimedRaceInput?(TimedControls.held(alpin::TimedInput::Left)||TimedControls.held(alpin::TimedInput::W)):(Held(EKeys::Left)||Held(EKeys::A)),
-            TimedRaceInput?(TimedControls.held(alpin::TimedInput::Right)||TimedControls.held(alpin::TimedInput::S)):(Held(EKeys::Right)||Held(EKeys::D)),
-            Tuck,Brake,TimedRaceInput?TimedControls.held(alpin::TimedInput::Space):Held(EKeys::SpaceBar)||Held(EKeys::Gamepad_FaceButton_Left),
-            TimedRaceInput?TimedControls.stickX:PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX),PadY,RightTrigger,LeftTrigger);
-    }else{
+            Held(EKeys::Left)||Held(EKeys::A),Held(EKeys::Right)||Held(EKeys::D),
+            Tuck,Brake,Held(EKeys::SpaceBar)||Held(EKeys::Gamepad_FaceButton_Left),
+            PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX),PadY,RightTrigger,LeftTrigger);
+    }else if(Driver){
         // Keep the original axis sampling and digital steering priority.
         auto Axis=[](float AxisValue,float& Last){
             AxisValue=FMath::Clamp(AxisValue,-1.f,1.f);
@@ -819,7 +761,7 @@ void AAlpinRacer::Tick(float DeltaSeconds){
         const float Posture=alpin::raceThrottle(Tuck,Brake,PadY,
             RightTrigger>.05f?RightTrigger:0.f,LeftTrigger>.05f?LeftTrigger:0.f);
         Input.throttle=FMath::Abs(Posture)==1.f?Posture:Axis(Posture,StickY);
-        Input.press=TimedRaceInput?TimedControls.held(alpin::TimedInput::Space):Held(EKeys::SpaceBar)||Held(EKeys::Gamepad_FaceButton_Left);
+        Input.press=Held(EKeys::SpaceBar)||Held(EKeys::Gamepad_FaceButton_Left);
     }
     if(!CaptureRun&&(Mode==Phase::Running||(Mode==Phase::Replay&&!ReplayPaused))){
         if(!ModernLive){
@@ -835,8 +777,8 @@ void AAlpinRacer::Tick(float DeltaSeconds){
                 }
                 ++ReplayFrame;
             }else{
+                if(TimedRaceInput)Input=TimedControls.sampleThrough(alpin::stepBoundary(FrameEnd,Carry,Steps,I));
                 alpin::record(Tape,Input);alpin::step(Live,Input,Driver);
-                if(TimedRaceInput)TimedControls.clearEdges();
                 if(Driver&&(Live.crashed||Live.done)&&!CaptureLegacyFall(Live))Live.dnf=true;
                 if(!Driver&&!Live.dnf&&(Live.done||Live.tick%1500==0))Cup(TEXT("mark"));
                 LiveTrail.push_back(Live);
@@ -881,6 +823,21 @@ void AAlpinRacer::Tick(float DeltaSeconds){
     Camera->SetFieldOfView((Alpine?(NearCam?72.f:77.f):(NearCam?76.f:84.f))+float(Shown.speed)*.27f+SpeedBoost);
     if(Shot>=2)TVCamera();
     if(CaptureRun){
+        // Optional fixed camera for repeatable comparisons with a broadcast.
+        // X is a station in metres, Y a centreline offset, Z above local snow.
+        if(FParse::Param(FCommandLine::Get(),TEXT("AlpinReferenceView"))){
+            float Station=0,Offset=0,Height=2,Pitch=-20,Yaw=0,Fov=64;
+            FParse::Value(FCommandLine::Get(),TEXT("RefStation="),Station);
+            FParse::Value(FCommandLine::Get(),TEXT("RefOffset="),Offset);
+            FParse::Value(FCommandLine::Get(),TEXT("RefHeight="),Height);
+            FParse::Value(FCommandLine::Get(),TEXT("RefPitch="),Pitch);
+            FParse::Value(FCommandLine::Get(),TEXT("RefYaw="),Yaw);
+            FParse::Value(FCommandLine::Get(),TEXT("RefFov="),Fov);
+            const double LateralPosition=alpin::center(Station)+Offset;
+            const FVector ReferenceEye(Station,LateralPosition,alpin::height(Station,LateralPosition)+Height);
+            Camera->SetWorldLocationAndRotation(ReferenceEye*100.,FRotator(Pitch,Yaw,0.));
+            Camera->SetFieldOfView(FMath::Clamp(Fov,5.f,120.f));
+        }
         static const bool InspectBindings=FParse::Param(FCommandLine::Get(),TEXT("AlpinSkiCam"));
         if(InspectBindings && RaceSkis.Num()>=2){
             const auto SkiFrame=RaceSkis[0]->GetComponentTransform();
@@ -948,6 +905,8 @@ void AAlpinRacer::Tick(float DeltaSeconds){
 }
 void AAlpinHUD::DrawHUD(){
     Super::DrawHUD();
+    if(FParse::Param(FCommandLine::Get(),TEXT("AlpinCapture"))&&
+       FParse::Param(FCommandLine::Get(),TEXT("AlpinReferenceView")))return;
     if(FParse::Param(FCommandLine::Get(),TEXT("AlpinCapture")) && FParse::Param(FCommandLine::Get(),TEXT("GateCam")))return;
     if(!Canvas||!PlayerOwner)return;
     const auto* R=Cast<AAlpinRacer>(PlayerOwner->GetPawn());if(!R)return;
@@ -993,8 +952,10 @@ void AAlpinHUD::DrawHUD(){
         const double Angle=FMath::RadiansToDegrees(std::acos(alpin::clamp(S.body.normal.y,-1.,1.)));
         Panel(Width-362,212,330,S.modern.initialized?238:116);
         Label(FString::Printf(TEXT("%s   ·   %s"),WeatherNames[S.weather],*Source),Width-342,223,.78f,Cyan);
-        Label(FString::Printf(TEXT("Hang %.1f°    Griff %.3f"),Angle,S.modern.initialized?alpin::sc::ModernSki::blend(S.tuning.grip,S.body.posture):S.tuning.grip[Stance]),Width-342,255,.77f,Snow);
-        Label(FString::Printf(TEXT("Gleiten %.7f"),S.tuning.glide),Width-342,286,.77f,Snow);
+        Label(FString::Printf(TEXT("Hang %.1f°    Griff %.3f"),Angle,S.modern.initialized?alpin::sc::ModernSki::blend(S.tuning.grip,S.modern.edgePosture(S.body)):S.tuning.grip[Stance]),Width-342,255,.77f,Snow);
+        Label(!S.modern.initialized?FString::Printf(TEXT("Gleiten %.7f"),S.tuning.glide):
+            S.grounded?FString::Printf(TEXT("Gleitverlust %.2f m/s²"),S.modern.glideDecel):
+            FString::Printf(TEXT("Auftrieb %.0f N"),S.modern.aeroLift),Width-342,286,.77f,Snow);
         if(S.modern.initialized){
             const auto Slide=FMath::Abs(S.body.slip)*3.6;
             Label(S.grounded?FString::Printf(TEXT("Druck %.2f g    Drift %.1f km/h"),S.modern.pressure,Slide):

@@ -2,6 +2,7 @@
 #include "ModernChecks.h"
 #include "CompetitionChecks.h"
 #include "LineChecks.h"
+#include "FeedbackChecks.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -16,6 +17,8 @@ int main(int argc,char** argv){
     }
     test::checkModern();
     test::checkCompetition();
+    test::checkTimedInput();
+    test::checkFeedback();
     if(focused){
         const auto prefix=std::string("Saved/Test/")+Practice->key+courseRevision();
         std::ofstream rates(prefix+"-fps-sc8.csv");
