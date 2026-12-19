@@ -7,12 +7,15 @@
 </p>
 
 <p align="center">
-  <a href="#race-from-source"><strong>Start racing</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/Diamonblack/SkiDownhillLegends/releases/download/v0.1.0-preview.1/SkiDownhillLegends-Windows-x64.zip"><strong>Download for Windows</strong></a> &nbsp; · &nbsp;
+  <a href="#race-from-source">Build from source</a> &nbsp; · &nbsp;
   <a href="#race-tv">Race TV</a> &nbsp; · &nbsp;
   <a href="#controls">Controls</a> &nbsp; · &nbsp;
   <a href="#deutsch">Deutsch</a> &nbsp; · &nbsp;
   <a href="https://github.com/Diamonblack/SkiDownhillLegends/issues/new">Share your time</a>
 </p>
+
+**Windows x64 preview · 319 MB** · Extract the entire ZIP and run **Ski Downhill Legends.exe**. Click **Abfahrt starten**, then press **Enter** at the gate. The unsigned preview uses a simple procedural skier. The Remaster riders shown in the gameplay screenshots are exclusive to the source build. [Release notes and checksum](https://github.com/Diamonblack/SkiDownhillLegends/releases/tag/v0.1.0-preview.1)
 
 ![Classic racer number 1 carving below the red gondolas on Sonnenjoch](screenshots/sonnenjoch.png)
 
@@ -115,7 +118,8 @@ The Unreal project and module are named `AlpinRacing`. Imported tracks, the rest
 
 Schaffst du die **20 Tore am Sonnenjoch in weniger als 1:11,195**? Das ist die Zeit unseres Trainingsfahrers mit den Standardeinstellungen.
 
-- **Starten** &nbsp; [Folge der Startanleitung für Windows](#race-from-source). Du brauchst Unreal Engine 5.9 und Visual Studio mit der Workload „Spieleentwicklung mit C++“.
+- **Direkt spielen** &nbsp; [Windows-ZIP herunterladen](https://github.com/Diamonblack/SkiDownhillLegends/releases/download/v0.1.0-preview.1/SkiDownhillLegends-Windows-x64.zip), komplett entpacken und **Ski Downhill Legends.exe** öffnen. **Abfahrt starten** wählen und am Start **Enter** drücken. Die Vorschau enthält einen einfachen Fahrer.
+- **Selbst kompilieren** &nbsp; [Anleitung für Windows](#race-from-source). Du brauchst Unreal Engine 5.9 und Visual Studio mit der Workload „Spieleentwicklung mit C++“.
 - **Fahrer wählen** &nbsp; Das Skript entpackt die benötigten Dateien automatisch. Du startest mit Classic (Startnummer 1). Für die anderen Modelle ergänze den Befehl um `-Rider Sport` oder `-Rider Woman`.
 - **Rennübertragung** &nbsp; Mit **H** wechselst du zur TV-Ansicht und mit **F8** zwischen klassischer Einblendung und detaillierter Analyse. Beim Zeitvergleich bedeutet Grün Vorsprung und Rot Rückstand.
 - **Fahren** &nbsp; Starte mit **Enter**, steuere mit **A/D**, geh mit **W** in die Hocke und bremse mit **S**. Mit **V** siehst du deinen Lauf noch einmal. Wechsle mit **C** die Kamera und prüfe mit **Y** in Zeitlupe, wo du Tempo verloren hast.
