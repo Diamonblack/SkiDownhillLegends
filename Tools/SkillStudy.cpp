@@ -158,6 +158,9 @@ void sampling(std::ostream& out){
     static_assert(Hz==100);
     for(int width:{10,30,100})for(int fps:{60,144,240}){
         int dropped=0,shifted=0,resized=0,changed=0,worst=0,queueErrors=0;
+        // Model the wait to the render frame that runs the first affected
+        // tick. This excludes hardware polling, rendering and display latency.
+        std::vector<double> waitMs;
         for(int phase=0;phase<1000;++phase){
             const int on=phase*1000+500,off=on+width*1000;
             const int stamps[]={on,off};
@@ -179,7 +182,13 @@ void sampling(std::ostream& out){
                     if(polled){++count;if(!first)first=tick;}
                     const bool held=queue.sampleThrough(stepBoundary(now,carry,due,i)).digital>0;
                     const bool ideal=on*Hz<=tick*1000000&&tick*1000000<off*Hz;
-                    if(held){++queued;if(!firstQueued)firstQueued=tick;}
+                    if(held){
+                        ++queued;
+                        if(!firstQueued){
+                            firstQueued=tick;
+                            waitMs.push_back((now-on*1.e-6)*1000.);
+                        }
+                    }
                     mismatch|=held!=ideal;
                 }
             }
@@ -191,8 +200,11 @@ void sampling(std::ostream& out){
             changed+=count!=queued||first!=firstQueued;
             if(count)worst=std::max(worst,std::abs(first-firstQueued));
         }
-        assert(queueErrors==0);
-        out<<fps<<','<<width<<",1000,"<<dropped<<','<<shifted<<','<<resized<<','<<changed<<','<<worst<<','<<queueErrors<<'\n';
+        assert(queueErrors==0&&waitMs.size()==1000);
+        std::sort(waitMs.begin(),waitMs.end());
+        assert(waitMs.front()>=0.&&waitMs.back()<=1000./fps+1000./Hz);
+        out<<fps<<','<<width<<",1000,"<<dropped<<','<<shifted<<','<<resized<<','<<changed<<','<<worst<<','<<queueErrors
+           <<','<<.5*(waitMs[499]+waitMs[500])<<','<<waitMs[949]<<'\n';
     }
 }
 }
@@ -208,7 +220,7 @@ int main(int argc,char** argv){
     work<<std::fixed<<std::setprecision(9)<<"line,time_s,air_J_kg,net_loss_J_kg,air_share_pct,near_limit_ground_pct\n";
     follow<<std::fixed<<std::setprecision(9)<<"gate,exit_gate,start_tick,offset_ms,open_ms,status,exit_gain_ms,time_s,finish_gain_ms\n";
     trials<<std::fixed<<std::setprecision(6)<<"line,model,gate,exit_gate,start_tick,lead_ms,open_ms,status,gate_gain_ms,exit_gain_ms,exit_speed_gain_kmh,drift_saved_m\n";
-    pulses<<"fps,width_ms,phases,missed,shifted_when_seen,length_changed,any_difference,max_onset_error_ticks_when_seen,queue_differences\n";
+    pulses<<"fps,width_ms,phases,missed,shifted_when_seen,length_changed,any_difference,max_onset_error_ticks_when_seen,queue_differences,simulated_frame_wait_median_ms,simulated_frame_wait_p95_ms\n";
     auto measure=[&](const char* name,double preview,double weight,const std::vector<double>& marks){
         const auto run=test::runLine(preview,weight,marks);
         State s;

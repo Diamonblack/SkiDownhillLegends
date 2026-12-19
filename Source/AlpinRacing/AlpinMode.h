@@ -118,6 +118,7 @@ private:
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WindMats;
     TArray<TArray<TArray<FTransform>>> Motions;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> CourseSurface;
+    bool WinterSun=false;
     UPROPERTY() TArray<TObjectPtr<UStaticMesh>> CourseTrees;
     int32 SurfaceWeather=-1;
     bool SnowReady=false;

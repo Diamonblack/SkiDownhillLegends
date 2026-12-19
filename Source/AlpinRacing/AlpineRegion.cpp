@@ -158,6 +158,10 @@ double FAlpineRegion::Height(double X,double Y) const {
         Swell=(2.1*FMath::PerlinNoise2D(FVector2D(X*.043,Y*.057))+
             3.8*FMath::PerlinNoise2D(FVector2D(X*.017,Y*.018))+
             5.2*FMath::Square(RidgeNoise)-2.4+1.15*Facet)*(1.-.94*Fade(alpin::Finish-220.,alpin::Finish-70.,X));
+        // The 10 m valley grid cannot represent the short features beside
+        // the nets. Band-limit the relief before their silhouettes break up
+        // into individual triangular shadows in grazing sunlight.
+        if(HasWinterSun())Swell=FMath::Lerp(Swell,3.8*Broad,Fade(36.,78.,D));
     }
     return FMath::Lerp(Edge,Ref+Lateral+Swell,Fade(0.,32.,Distance))*(1.-Fade(60.,170.,Distance))
         +Z*Fade(60.,170.,Distance);
@@ -224,14 +228,23 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
                     // metre-scale vegetation noise on a 40 m distant grid.
                     const double Level=Z+Altitude;
                     const double Slope=1.-N.Z;
-                    const double Bare=Fade(.072,.245,Slope+.053*Scatter);
-                    const double Snowline=Fade(1280.,2260.,Level+210.*Scatter-120.*N.Y);
-                    const double Wood=Border*Fade(.04,.77,Data.Woods)*(.94+.06*Scatter);
-                    const double Cover=Border*FMath::Max(Bare,.69*(1.-Snowline));
-                    const FLinearColor Stone=FMath::Lerp(FLinearColor(.124f,.10f,.075f),FLinearColor(.085f,.084f,.083f),float(Bare));
-                    Tint=FMath::Lerp(FLinearColor(.75f,.805f,.87f),Stone,float(Cover));
-                    Tint=FMath::Lerp(Tint,FLinearColor(.023f,.039f,.028f),float(Wood));
-                    Tint=FMath::Lerp(Tint,FLinearColor(.17f,.142f,.116f),float(Data.Town*Border*.85));
+                    const double Ridged=1.-std::abs(FMath::PerlinNoise2D(FVector2D(
+                        T*.0018+Y*.0012+Scatter*.21,Y*.0072-T*.0021-Scatter*.13)));
+                    const double Geology=.5+.5*FMath::PerlinNoise2D(FVector2D(
+                        T*.00115-Y*.00072,Y*.0017+T*.00043));
+                    const double SnowNoise=FMath::PerlinNoise2D(FVector2D(
+                        T*.0047+Y*.0013,Y*.0041-T*.0018));
+                    const double Snowline=Fade(1160.,2260.,Level+245.*SnowNoise-105.*N.Y);
+                    const double Bare=Fade(.035,.205,Slope+.073*(Ridged-.5)+.035*Scatter);
+                    const double Exposure=FMath::Clamp(.21+.48*Bare+.30*(1.-Snowline)+.12*(Geology-.5),0.,1.);
+                    const double RockPatch=FMath::Clamp(Exposure*(.66+.34*Ridged),0.,1.);
+                    const double Wood=Border*Fade(.035,.70,Data.Woods)*(.96+.04*Scatter);
+                    const FLinearColor DarkRock(.033f,.038f,.041f),LightRock(.105f,.089f,.072f);
+                    const FLinearColor Stone=FMath::Lerp(DarkRock,LightRock,float(Geology));
+                    const FLinearColor Snow(.735f,.79f,.855f),Forest(.010f,.018f,.016f);
+                    Tint=FMath::Lerp(Snow,Stone,float(RockPatch));
+                    Tint=FMath::Lerp(Tint,Forest,float(Wood));
+                    Tint=FMath::Lerp(Tint,FLinearColor(.125f,.105f,.082f),float(Data.Town*Border*.78));
                     // Keep the horizon approximation beyond the dynamic cascades.
                     // Inside them the actual relief already occludes direct light.
                     const double HorizonWeight=HasWinterSun()?Fade(3000.,3900.,FMath::Max(
@@ -246,7 +259,7 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
                             Fade(SunSlope-.075,SunSlope+.075,Horizon):Fade(.34,.76,Horizon)));
                         Tint*=FLinearColor(1.f-.57f*Occlusion,1.f-.53f*Occlusion,1.f-.46f*Occlusion);
                     }
-                    Tint.A=float(FMath::Clamp((.11+.87*Cover)*(1.-.7*Wood),0.,1.));
+                    Tint.A=float(FMath::Clamp((.14+.84*FMath::Max(RockPatch,Wood))*(1.-.55*Wood),0.,1.));
                 }else{
                     const double Trees=Border*FMath::Clamp(Data.Woods*1.15+.18*Scatter,0.,1.);
                     Tint=FMath::Lerp(FLinearColor(.78f,.84f,.90f),FLinearColor(.155f,.148f,.145f),float(Fade(.83,.57,N.Z+Scatter*.19)));
@@ -331,6 +344,57 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
 
     if(WinterForest&&WinterTrees.Num())AlpineForest::Plant(Owner,WinterTrees,DetailSeed,true);
 
+    if(DetailEnabled&&Course==TEXT("Stelvio")){
+        auto MakeCliffGroup=[&](const TCHAR* Path,int32 CullStart,int32 CullEnd)->UHierarchicalInstancedStaticMeshComponent*{
+            auto* Mesh=LoadObject<UStaticMesh>(nullptr,Path,nullptr,LOAD_NoWarn);
+            if(!Mesh)return nullptr;
+            auto* Group=NewObject<UHierarchicalInstancedStaticMeshComponent>(Owner);
+            Group->SetStaticMesh(Mesh);
+            Group->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Group->SetCanEverAffectNavigation(false);
+            Group->SetCastShadow(false);
+            Group->SetCullDistances(CullStart,CullEnd);
+            Group->SetupAttachment(Owner->GetRootComponent());
+            Group->RegisterComponent();
+            return Group;
+        };
+        auto* CliffA=MakeCliffGroup(TEXT("/Game/Alpine/Cliffs/RockFace01/Mesh/rock_face_01_2k/StaticMeshes/rock_face_01_2k.rock_face_01_2k"),95000,135000);
+        auto* CliffB=MakeCliffGroup(TEXT("/Game/Alpine/Cliffs/RockFace02/Mesh/rock_face_02_2k/StaticMeshes/rock_face_02_2k.rock_face_02_2k"),95000,135000);
+        if(CliffA||CliffB){
+            FRandomStream Outcrop(DetailSeed^0x5137A2);
+            int32 Placed=0;
+            for(int Side:{-1,1}){
+                double X=Outcrop.FRandRange(90.f,160.f);
+                while(X<alpin::Finish-140.){
+                    const double D=Side*Outcrop.FRandRange(108.f,174.f),Y=alpin::center(X)+D;
+                    const double Rise=Side*(Height(X,Y+6.)-Height(X,Y-6.))/12.;
+                    const double Along=(Height(X+5.,Y)-Height(X-5.,Y))*.1;
+                    const auto Ground=Sample(X,Y);
+                    if(Rise>.23&&Ground.Woods<.88&&X>130.){
+                        const FVector YAxis=FVector(0.,-Side,0.);
+                        const FVector ZAxis=FVector(-Along,-Side*Rise,1.).GetSafeNormal();
+                        const FQuat Rotation=FRotationMatrix::MakeFromYZ(YAxis,ZAxis).ToQuat();
+                        const bool UseA=!CliffB|| (CliffA&&Outcrop.FRand()<.68f);
+                        auto* Mesh=UseA?CliffA:CliffB;
+                        UStaticMesh* Source=Mesh->GetStaticMesh();
+                        const double Scale=Outcrop.FRandRange(2.15f,3.35f);
+                        const FBoxSphereBounds Bounds=Source->GetBounds();
+                        const FVector Ext=Bounds.BoxExtent*Scale,Center=Bounds.Origin*Scale;
+                        const double RadiusZ=FMath::Abs(Rotation.GetAxisX().Z)*Ext.X+
+                            FMath::Abs(Rotation.GetAxisY().Z)*Ext.Y+FMath::Abs(Rotation.GetAxisZ().Z)*Ext.Z;
+                        const FVector Floor(100.*X,100.*Y,100.*Height(X,Y)-48.);
+                        const FVector Location=Floor+FVector(0.,0.,RadiusZ)-Rotation.RotateVector(Center);
+                        Mesh->AddInstance(FTransform(Rotation,Location,FVector(Scale)),true);
+                        ++Placed;
+                    }
+                    X+=Outcrop.FRandRange(54.f,118.f);
+                }
+            }
+            UE_LOG(LogTemp,Display,TEXT("ALPINE_STELVIO_ROCKFACES instances=%d face01=%d face02=%d"),
+                Placed,CliffA?CliffA->GetInstanceCount():0,CliffB?CliffB->GetInstanceCount():0);
+        }
+    }
+
     FScenery Village;
     FBox2D District(ForceInit);
     if(DetailEnabled){
@@ -341,8 +405,11 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
     int32 Count=0;
     const bool Town=Course.StartsWith(TEXT("Stelvio"));
     const bool Chalet=Course.StartsWith(TEXT("Lauberhorn"))||Course.StartsWith(TEXT("Streif"));
-    for(double X=-60.;X<alpin::Finish+1750.;X+=30.)for(double Y=-1300.;Y<=1300.;Y+=29.){
-        const double A=X+Lots.FRandRange(-6,6),B=Y+Lots.FRandRange(-5,5);
+    for(double X=-60.;X<alpin::Finish+1750.;X+=DetailEnabled?Lots.FRandRange(24.f,48.f):30.)
+    for(double Y=-1300.;Y<=1300.;Y+=DetailEnabled?Lots.FRandRange(22.f,44.f):29.){
+        const double A=X+Lots.FRandRange(DetailEnabled?-12.f:-6.f,DetailEnabled?12.f:6.f);
+        const double B=Y+Lots.FRandRange(DetailEnabled?-13.f:-5.f,DetailEnabled?13.f:5.f);
+        if(DetailEnabled&&FMath::PerlinNoise2D(FVector2D(A*.0026,B*.0022))<-.08)continue;
         if(District.bIsValid&&District.IsInside(FVector2D(A,B)))continue;
         const auto Lot=Sample(A,B);
         const double D=std::abs(B-alpin::center(FMath::Clamp(A,-120.,End)));
@@ -353,7 +420,8 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
         const bool Barn=!Town&&Style.FRand()<.22;
         const double W=Lots.FRandRange(7.5,12.5),L=Lots.FRandRange(8.,14.);
         const double Aspect=FMath::RadiansToDegrees(std::atan2(Height(A,B-7)-Height(A,B+7),Height(A-7,B)-Height(A+7,B)));
-        const double Yaw=Aspect+Style.FRandRange(-17.f,17.f)+(Style.FRand()<.45?90.:0.);
+        const double Yaw=Aspect+Style.FRandRange(DetailEnabled?-34.f:-17.f,DetailEnabled?34.f:17.f)+
+            (Style.FRand()<(DetailEnabled?.52f:.45f)?90.:0.);
         const FRotator Heading(0,Yaw,0);
         const int32 Floors=Barn?1:Lots.RandRange(2,Town?5:3);
         const double H=Floors*2.85,Pitch=(Chalet?.52:.39)+Style.FRandRange(-.08f,.12f);

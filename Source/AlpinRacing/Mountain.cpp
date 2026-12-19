@@ -134,7 +134,8 @@ void AAlpinRacer::BuildMountain(){
         Grade.bOverride_VignetteIntensity=true;
         Grade.VignetteIntensity=.33f;
     }
-    if(Landscape.HasWinterSun()){
+    WinterSun=Landscape.HasWinterSun();
+    if(WinterSun){
         // Thin high-altitude air. Keep aerial perspective separate from valley mist.
         Atmos->MieScatteringScale=.0012f;
         Atmos->AerialPespectiveViewDistanceScale=.46f;
@@ -186,14 +187,14 @@ void AAlpinRacer::BuildMountain(){
         Sky->SetIntensity(1.19f);
         Sun->SetLightColor(FLinearColor(1.f,.924f,.818f));
     }
-    if(Landscape.HasWinterSun()){
-        // Match the angular sun to the course in local coordinates. Sky capture
-        // tracks direct intensity, so reduce its multiplier for directional fill.
+    if(WinterSun){
+        // Sky capture already includes the blue winter atmosphere. A neutral
+        // fill keeps dye and surface marks readable when a ridge hides the sun.
         Sun->SetRelativeRotation(Landscape.SunDirection());
         Sun->SetLightColor(FLinearColor(1.f,.957f,.89f));
-        Sun->SetIntensity(12.f);
-        Sky->SetIntensity(.39f);
-        Sky->SetLightColor(FLinearColor(.85f,.93f,1.f));
+        Sun->SetIntensity(11.5f);
+        Sky->SetIntensity(1.46f);
+        Sky->SetLightColor(FLinearColor(1.f,.98f,.92f));
         Sun->DynamicShadowDistanceMovableLight=26000.f;
         Sun->DynamicShadowCascades=4;
         Sun->CascadeDistributionExponent=2.45f;
@@ -634,7 +635,10 @@ void AAlpinRacer::BuildMountain(){
             }
             const FColor SnowTone=Band==2?FColor(208,227,246):Band==1||Band==3?
                 FColor(181,205,225):FColor(236,245,251);
-            Upload(Powder,Alpine?SnowTone:FColor(224,238,249),Materials[Band]);
+            // The finish apron still receives the shadows of the arch, crowds and valley.
+            // Avoid self-shadowing on this shallow, finely tessellated section.
+            const bool FlatApron=CustomArena&&Start>=alpin::Finish-235.;
+            Upload(Powder,Alpine?SnowTone:FColor(224,238,249),Materials[Band],!FlatApron);
         }
         for(int Side:{-1,1}){
             auto At=[Side,&Terrain](double X,double D,double H=0.){
@@ -688,12 +692,13 @@ void AAlpinRacer::BuildMountain(){
             // Evaluate full bays so every panel ends on a supporting post.
             if(Profiled&&Net)for(int Bay=0;Bay<120;Bay+=12){
                 const double M=Start+Bay+6.;
-                if(M<42.||M>alpin::Finish-255.)continue;
+                const bool FinishNet=CustomArena&&M>alpin::Finish-255.&&M<alpin::Finish-14.;
+                if(M<42.||(!FinishNet&&M>alpin::Finish-255.))continue;
                 const double Turn=alpin::center(M+45.)+alpin::center(M-45.)-2.*alpin::center(M);
-                if(Side*Turn> -3.2)continue;
+                if(!FinishNet&&Side*Turn> -3.2)continue;
                 for(int K=0;K<12;++K){
                     const double Xp=Start+Bay+K;
-                    auto OuterPost=[&](double Xo){return At(Xo,20.2,-.12);};
+                    auto OuterPost=[&](double Xo){return At(Xo,FinishNet?18.85:20.2,-.12);};
                     auto Crown=[&](int Q){
                         const double T=(Q%6)/6.;
                         return OuterPost(Start+Bay+Q)+FVector(0,Side*22.,296.-66.*T*(1.-T));
@@ -1178,16 +1183,18 @@ void AAlpinRacer::BuildRacers(){
     if(SkiTracksMesh)SkiTracksMesh->SetTranslucentSortPriority(0);
     if(SnowSprayMesh)SnowSprayMesh->SetTranslucentSortPriority(5);
 
-    // Phase 4 Subtle Cool Alpine Rider Rim-Accent Light (makes carbon helmet, telemetry pod & suit pop off bright snow)
-    RiderRimLight=NewObject<UPointLightComponent>(this);
-    RiderRimLight->SetMobility(EComponentMobility::Movable);
-    RiderRimLight->SetIntensityUnits(ELightUnits::Candelas);
-    RiderRimLight->SetIntensity(2.4f);
-    RiderRimLight->SetAttenuationRadius(460.f);
-    RiderRimLight->SetLightColor(FLinearColor(0.76f,0.90f,1.0f));
-    RiderRimLight->SetCastShadows(false);
-    RiderRimLight->SetupAttachment(GetRootComponent());
-    RiderRimLight->RegisterComponent();
+    // The moving fill creates a visible pool of light on shaded ice.
+    if(!WinterSun){
+        RiderRimLight=NewObject<UPointLightComponent>(this);
+        RiderRimLight->SetMobility(EComponentMobility::Movable);
+        RiderRimLight->SetIntensityUnits(ELightUnits::Candelas);
+        RiderRimLight->SetIntensity(2.4f);
+        RiderRimLight->SetAttenuationRadius(460.f);
+        RiderRimLight->SetLightColor(FLinearColor(0.76f,0.90f,1.0f));
+        RiderRimLight->SetCastShadows(false);
+        RiderRimLight->SetupAttachment(GetRootComponent());
+        RiderRimLight->RegisterComponent();
+    }
 
     FrostMats.Reset();
     WindMats.Reset();

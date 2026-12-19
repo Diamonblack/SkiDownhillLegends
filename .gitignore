@@ -91,6 +91,10 @@ Geo/FIS/*.txt
 /Tools/*
 
 # Modern physics tests and training demo. Generated tapes stay under Saved/.
+!/Tools/Alpine/
+/Tools/Alpine/*
+!/Tools/Alpine/LightStudy.ps1
+!/Tools/Alpine/Stelvio.shots
 !/Tools/Build.cmd
 !/Tools/Pilot.h
 !/Tools/CompetitionChecks.h
@@ -104,6 +108,8 @@ Geo/FIS/*.txt
 !/Docs/
 /Docs/*
 !/Docs/Modern-Fahrphysik.md
+!/Docs/Modern-Fahrphysik-SC7.md
+!/Docs/SC8-Spielertest.html
 !/Docs/Fahrphysik-Forschung.md
 !/Docs/SC7-Timing.png
 !/Tools/SkillStudy.cpp

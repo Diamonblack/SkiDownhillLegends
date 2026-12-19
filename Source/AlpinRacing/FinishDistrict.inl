@@ -11,13 +11,56 @@ FBox2D BuildDistrict(AActor* Owner,UMaterialInterface* Material,const FString& F
         return Origin+FVector2D(FCString::Atod(*Fields[I]),FCString::Atod(*Fields[I+1]));
     };
     const FBox2D Bounds(XY(1),XY(3));
-    FScenery District;
+    FScenery District,Render,Stone,TimberPanels;
+    auto* Plaster=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Alpine/Valley/M_Plaster.M_Plaster"),nullptr,LOAD_NoWarn);
+    auto* Foundation=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Alpine/Valley/M_Foundation.M_Foundation"),nullptr,LOAD_NoWarn);
+    auto* Boards=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Alpine/Valley/M_Boards.M_Boards"),nullptr,LOAD_NoWarn);
+    // Keep metres per repeat independent of the width and height of these mapped facades.
+    auto Panel=[](FScenery& Batch,FVector A,FVector B,double H,FColor Tint,double Repeat){
+        const FVector Rise(0.,0.,H);
+        const double U=(B-A).Size()/Repeat,V=H/Repeat;
+        Batch.Face(A,B,B+Rise,A+Rise,Tint);
+        Batch.UV.Append({FVector2D(0.,V),FVector2D(U,V),FVector2D(U,0.),FVector2D(0.,0.)});
+    };
     auto Flush=[&](){District.Send(Owner,Material,true);District=FScenery();};
     int32 Houses=0,Hotels=0,Roads=0;
     const FColor Facades[]={FColor(211,194,163),FColor(179,132,88),FColor(229,219,196),
         FColor(162,119,99),FColor(209,187,154),FColor(196,193,179)};
     const FColor Snow(226,234,240),Wood(94,66,51),Glass(48,68,85),Road(132,144,152);
     auto OnGround=[&](const FVector2D& P){return FVector(P,Region.Height(P.X,P.Y));};
+    // Optional single venue building. The imported GLB is 16 x 28 m, with a deck on one end.
+    const FString Section=FString(TEXT("AlpinScenery."))+FPaths::GetBaseFilename(File);
+    float Station=0.f,Offset=0.f,Angle=0.f;
+    if(GConfig&&GConfig->GetFloat(*Section,TEXT("LodgeStation"),Station,GGameIni)
+        &&GConfig->GetFloat(*Section,TEXT("LodgeOffset"),Offset,GGameIni)&&FMath::Abs(Offset)>39.f
+        &&GConfig->GetFloat(*Section,TEXT("LodgeYaw"),Angle,GGameIni)){
+        auto* Lodge=LoadObject<UStaticMesh>(nullptr,
+            TEXT("/Game/Alpine/Valley/L0/SM_AlpineLodge0/StaticMeshes/SM_AlpineLodge0.SM_AlpineLodge0"),nullptr,LOAD_NoWarn);
+        if(Lodge){
+            const double X=alpin::Finish+Station;
+            const FVector Pad=OnGround(FVector2D(X,alpin::center(X)+Offset));
+            const FRotator Rotation(0.,Angle,0.);
+            constexpr double Scale=.86;
+            double High=Pad.Z,Low=Pad.Z;
+            for(double A:{-6.,6.})for(double B:{-9.,9.}){
+                const FVector Corner=Pad+Rotation.RotateVector(FVector(A,B,0.));
+                const double Z=Region.Height(Corner.X,Corner.Y);
+                High=FMath::Max(High,Z);Low=FMath::Min(Low,Z);
+            }
+            const double Floor=FMath::Lerp(Pad.Z,High,.63)-.15;
+            const double Bottom=Low-.66;
+            District.Block(FVector(Pad.X,Pad.Y,(Bottom+Floor)*.5),FVector(11.9,18.3,Floor-Bottom+.16),
+                           FColor(124,114,106),Rotation);
+            auto* Building=NewObject<UStaticMeshComponent>(Owner);
+            Building->SetupAttachment(Owner->GetRootComponent());
+            Building->SetStaticMesh(Lodge);
+            Building->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Building->SetCanEverAffectNavigation(false);
+            Building->SetRelativeTransform(FTransform(Rotation,FVector(Pad.X,Pad.Y,Floor)*100.,FVector(Scale)));
+            Building->RegisterComponent();
+            UE_LOG(LogTemp,Display,TEXT("ALPINE_LODGE x=%.1f offset=%.1f terrain=%.2f floor=%.2f"),X,Offset,High-Low,Floor);
+        }
+    }
     for(int32 Row=1;Row<Rows.Num();++Row){
         Fields.Reset();
         Rows[Row].ParseIntoArrayWS(Fields);
@@ -54,8 +97,14 @@ FBox2D BuildDistrict(AActor* Owner,UMaterialInterface* Material,const FString& F
         for(int32 K=0;K<N;++K){
             const FVector A=Ring[K],B=Ring[(K+1)%N];
             const FVector Down=Up*(Eaves-Foot+2.5);
-            District.Face(A-Down,B-Down,B,A,Wall);
             const double Span=(B-A).Size();
+            if(Plaster&&Foundation&&Boards&&Span>.1){
+                const double BaseHeight=Base-Foot+3.46;
+                const double Upper=Floors>=2&&(Hotel||Row%4==0)?2.94:0.;
+                Panel(Stone,A-Down,B-Down,BaseHeight,FColor(210,205,202),3.7);
+                Panel(Render,A-Down+Up*BaseHeight,B-Down+Up*BaseHeight,Down.Z-BaseHeight-Upper,Wall,4.2);
+                if(Upper>0.)Panel(TimberPanels,A-Up*Upper,B-Up*Upper,Upper,FColor(211,177,150),3.2);
+            }else District.Face(A-Down,B-Down,B,A,Wall);
             if(Span<1.)continue;
             const FVector Along=(B-A)/Span,Out=FVector::CrossProduct(Along,Up);
             const FRotator Rot=Along.Rotation();
@@ -85,6 +134,10 @@ FBox2D BuildDistrict(AActor* Owner,UMaterialInterface* Material,const FString& F
         ++Houses;
     }
     Flush();
+    Render.Send(Owner,Plaster,true);
+    Stone.Send(Owner,Foundation,true);
+    TimberPanels.Send(Owner,Boards,true);
+    UE_LOG(LogTemp,Display,TEXT("ALPINE_FACADES plaster=%d stone=%d timber=%d"),Render.P.Num()/4,Stone.P.Num()/4,TimberPanels.P.Num()/4);
     UE_LOG(LogTemp,Display,TEXT("ALPINE_DISTRICT buildings=%d hotels=%d roads=%d"),Houses,Hotels,Roads);
     return Houses>0?Bounds:FBox2D(ForceInit);
 }

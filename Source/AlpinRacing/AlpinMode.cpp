@@ -12,6 +12,7 @@
 #include "SkiVisual.h"
 #if WITH_EDITOR
 #include "AssetCompilingManager.h"
+#include "AlpineLightStudy.h"
 #endif
 #include "Camera/CameraComponent.h"
 #include "Components/SceneComponent.h"
@@ -787,6 +788,18 @@ void AAlpinRacer::Tick(float DeltaSeconds){
             }
         }
     }
+#if WITH_EDITOR
+    FAlpineLightStudy* Study=nullptr;
+    if(CaptureRun&&ReferenceReplay&&alpin::Practice&&!alpin::Original&&!RacingMode::Legacy()&&
+       FParse::Param(FCommandLine::Get(),TEXT("AlpinLightStudy"))){
+        static FAlpineLightStudy Session(FramesToPlay);
+        Study=&Session;
+        if(!Study->Seek(ReplayFrame)){
+            if(!FScreenshotRequest::IsScreenshotRequested())FPlatformMisc::RequestExit(false);
+            return;
+        }
+    }
+#endif
     Shown=Mode==Phase::Replay?FramesToPlay[ReplayFrame]:Live;
     if(Mode==Phase::Replay&&ReferenceReplay&&TV&&Best.empty()&&!Simulated)PrepareDuel();
     UpdateRaceAudio();
@@ -880,6 +893,7 @@ void AAlpinRacer::Tick(float DeltaSeconds){
         // Cold DDC runs can still be building the tree distance fields and shaders.
         // Wait only in the deterministic recording mode, then warm up temporal AA.
         if(CaptureFrame==20)FAssetCompilingManager::Get().FinishAllCompilation();
+        if(Study){++CaptureFrame;Study->Capture(Camera,Shown);return;}
 #endif
         if(FScreenshotRequest::IsScreenshotRequested())return;
         ++CaptureFrame;
@@ -906,7 +920,8 @@ void AAlpinRacer::Tick(float DeltaSeconds){
 void AAlpinHUD::DrawHUD(){
     Super::DrawHUD();
     if(FParse::Param(FCommandLine::Get(),TEXT("AlpinCapture"))&&
-       FParse::Param(FCommandLine::Get(),TEXT("AlpinReferenceView")))return;
+       (FParse::Param(FCommandLine::Get(),TEXT("AlpinReferenceView"))||
+        FParse::Param(FCommandLine::Get(),TEXT("AlpinLightStudy"))))return;
     if(FParse::Param(FCommandLine::Get(),TEXT("AlpinCapture")) && FParse::Param(FCommandLine::Get(),TEXT("GateCam")))return;
     if(!Canvas||!PlayerOwner)return;
     const auto* R=Cast<AAlpinRacer>(PlayerOwner->GetPawn());if(!R)return;

@@ -2,7 +2,9 @@
 
 **Ski Downhill Legends · Bormio, Stelvio · Modern SC7 · Geometrie geo1 · 19. Dezember 2026**
 
-[Technikfahrt starten](../Fahrtechnik.cmd) · [Bedienung und bisherige Fahrtests](Modern-Fahrphysik.md) · [Messprogramm](../Tools/SkillStudy.cpp) · [Zeitgewinne im Bild](SC7-Timing.png)
+[Umsetzung und Messungen mit SC8](Modern-Fahrphysik.md) · [Historische SC7-Fahrtests](Modern-Fahrphysik-SC7.md) · [Spielertest](SC8-Spielertest.html) · [Zeitgewinne mit SC7 im Bild](SC7-Timing.png)
+
+Die folgenden Ergebnisse und Empfehlungen dokumentieren den Forschungsstand vor SC8. Das [Messprogramm](../Tools/SkillStudy.cpp) schreibt inzwischen eigene SC8-Dateien. Die Werte der beiden Versionen gehören zu getrennten Wertungen.
 
 ## Empfehlung für die nächste Version
 
