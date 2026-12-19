@@ -238,6 +238,7 @@ void AAlpinRacer::BeginPlay(){
     ShowGround=FParse::Param(FCommandLine::Get(),TEXT("AlpinGroundInfo"));
     CaptureRun=FParse::Param(FCommandLine::Get(),TEXT("AlpinCapture"));
     TV=!CaptureRun||FParse::Param(FCommandLine::Get(),TEXT("RaceTV"));
+    if(!RacingMode::Legacy()&&!alpin::Original)Lines=FParse::Param(FCommandLine::Get(),TEXT("AlpinTechnique"));
     Shot=Mode==Phase::Replay?3:0;
     FParse::Value(FCommandLine::Get(),TEXT("TVShot="),Shot);
     Shot=FMath::Clamp(Shot,0,4);
@@ -778,7 +779,9 @@ void AAlpinHUD::DrawHUD(){
     const FString Heading=alpin::Original?TEXT("SC16    /    ")+OriginalName.ToUpper():Layout?FString(UTF8_TO_TCHAR(Layout->key)).ToUpper()+TEXT("    /    TRAINING"):
         TEXT("SONNENJOCH    /    ")+(R->Daily?FString(TEXT("TAGESCUP UTC")):FString(TEXT("OFFEN")));
     const FString Edition=RacingMode::Legacy()?TEXT("LEGACY"):TEXT("MODERN");
-    const bool Broadcast=R->TV&&(R->Mode==P::Running||R->Mode==P::Replay);
+    const bool TVFinish=R->TV&&R->ClassicTV&&R->Mode==P::Result&&S.done&&!R->BoardVisible
+        &&!RacingMode::Legacy()&&!alpin::Original;
+    const bool Broadcast=TVFinish||(R->TV&&(R->Mode==P::Running||R->Mode==P::Replay));
     if(Broadcast)DrawBroadcast(*R,Heading);
     else {
         Panel(32,32,418,114);Panel(Width-362,32,330,114);
@@ -861,7 +864,7 @@ void AAlpinHUD::DrawHUD(){
                 FString::Printf(TEXT("Flug   %.2f s    %.2f m"),S.air,S.clearance()),Width*.5f-125,74,.81f,Snow);
         }
     }
-    if(R->TV&&R->Mode==P::Result&&S.done&&!R->BoardVisible)DrawBroadcast(*R,Heading);
+    if(!TVFinish&&R->TV&&R->Mode==P::Result&&S.done&&!R->BoardVisible)DrawBroadcast(*R,Heading);
     if(!R->Message.IsEmpty()){Panel(32,160,590,44);Label(R->Message,46,168,.85f,Snow);}
     if(R->BoardVisible){
         TArray<FString> Lines;R->Board.ParseIntoArrayLines(Lines);

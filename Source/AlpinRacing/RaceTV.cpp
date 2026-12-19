@@ -192,6 +192,10 @@ void AAlpinHUD::DrawBroadcast(const AAlpinRacer& R,const FString& Venue){
         Path(RunFrames,S.tick,S.tick,Aqua);
     }
     if(R.ClassicTV&&!R.BoardVisible){
+        if(!RacingMode::Legacy()&&!alpin::Original){
+            DrawModernBroadcast(R,Venue);
+            return;
+        }
         const bool Finish=S.done||R.Mode==P::Result;
         const bool Start=S.total()<5.5&&!Finish;
         const bool Timing=SplitInfo.number&&S.total()-SplitInfo.time<4.8&&!Finish;

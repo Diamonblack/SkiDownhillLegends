@@ -32,6 +32,7 @@ class ALPINRACING_API AAlpinHUD : public AHUD {
 public:
     virtual void DrawHUD() override;
     void DrawBroadcast(const class AAlpinRacer& Racer,const FString& Venue);
+    void DrawModernBroadcast(const class AAlpinRacer& Racer,const FString& Venue);
 };
 
 UCLASS()
