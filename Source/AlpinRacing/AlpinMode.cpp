@@ -1,4 +1,6 @@
 #include "AlpinMode.h"
+#include "RiderStudio.h"
+#include "Core/StelvioChairlift.h"
 #include "Misc/App.h"
 #include "RacingMode.h"
 #include "Core/SC16Pilot.h"
@@ -8,6 +10,7 @@
 #include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Core/RaceTV.h"
+#include "Core/StelvioRunout.h"
 #include "Components/PoseableMeshComponent.h"
 #include "SkiVisual.h"
 #if WITH_EDITOR
@@ -337,6 +340,15 @@ void AAlpinRacer::BeginPlay(){
     Shot=FMath::Clamp(Shot,0,4);
     if(CaptureRun && FParse::Param(FCommandLine::Get(),TEXT("AlpinClose")))Shot=1;
     NearCam=Shot==1;
+    if(!RacingMode::Legacy()&&Athlete){
+        PrepareStudio();
+#if !UE_BUILD_SHIPPING
+        if(Smoke&&FParse::Param(FCommandLine::Get(),TEXT("RiderStudioTest"))&&!TestStudio(ReferenceFile())){
+            UE_LOG(LogTemp,Error,TEXT("RIDER_STUDIO_TEST failed"));
+            FPlatformMisc::RequestExit(false);return;
+        }
+#endif
+    }
     if(Smoke&&FParse::Param(FCommandLine::Get(),TEXT("AlpinBrakeTest"))){
         // Compare from the same start, including the three automatic seconds.
         // Each legacy trial must initialise its own desktop solver at tick zero.
@@ -588,6 +600,8 @@ void AAlpinRacer::FinishRace(){
         return;
     }
     if(Live.done){
+        if(!Driver && TV && Shot==0 && Athlete && Athlete->GetBoneIndex(TEXT("kfr_c"))!=INDEX_NONE)
+            Shot=3;
         // Preserve the actual opponent even when this run replaces the PB.
         ReviewRival=Online.empty()?Best:Online;
         ReviewName=Online.empty()?TEXT("BESTZEIT"):CupGhostName.IsEmpty()?FString(TEXT("REFERENZ")):CupGhostName;
@@ -613,6 +627,7 @@ void AAlpinRacer::Tick(float DeltaSeconds){
         return;
     }
 #endif
+    if(Studio&&Mode==Phase::Ready&&Countdown==0.&&EditRider(PC))return;
     const bool TimedRaceInput=RaceInputProcessor.IsValid();
     const auto Hit=[PC](FKey Key){return PC->WasInputKeyJustPressed(Key);};
     const auto Held=[PC](FKey Key){return PC->IsInputKeyDown(Key);};
@@ -621,7 +636,9 @@ void AAlpinRacer::Tick(float DeltaSeconds){
     if(Hit(EKeys::B))ShowGround=!ShowGround;
     if(Hit(EKeys::C)){
         Shot=(Shot+1)%5;
-        if(Shot==3&&Mode!=Phase::Replay)Shot=4;
+        const bool FinishView=Mode==Phase::Result && Live.done && !Driver && Athlete &&
+            Athlete->GetBoneIndex(TEXT("kfr_c"))!=INDEX_NONE;
+        if(Shot==3&&Mode!=Phase::Replay&&!FinishView)Shot=4;
         NearCam=Shot==1;
     }
     if(Hit(EKeys::H))TV=!TV;
@@ -637,7 +654,7 @@ void AAlpinRacer::Tick(float DeltaSeconds){
         if(Mode==Phase::Paused)Mode=Phase::Running;
         else if(Mode==Phase::Running)Mode=Phase::Paused;
         else if(Mode==Phase::Replay){
-            if(ReplayPaused&&Shown.done){ReplayFrame=0;Carry=0;}
+            if(ReplayPaused&&Shown.done&&(!alpin::stelvio::canCoast(Shown)||RunoutFrame>=alpin::stelvio::RunoutTicks)){ReplayFrame=0;RunoutFrame=0;Carry=0;}
             ReplayPaused=!ReplayPaused;
         }
     }
@@ -764,6 +781,7 @@ void AAlpinRacer::Tick(float DeltaSeconds){
         Input.throttle=FMath::Abs(Posture)==1.f?Posture:Axis(Posture,StickY);
         Input.press=Held(EKeys::SpaceBar)||Held(EKeys::Gamepad_FaceButton_Left);
     }
+    if(Mode!=Phase::Replay||ReplayFrame+1<int32(FramesToPlay.size()))RunoutFrame=0;
     if(!CaptureRun&&(Mode==Phase::Running||(Mode==Phase::Replay&&!ReplayPaused))){
         if(!ModernLive){
             Carry+=FMath::Min(.25f,DeltaSeconds)*((Mode==Phase::Replay&&Slow)?.25:1.);
@@ -772,6 +790,10 @@ void AAlpinRacer::Tick(float DeltaSeconds){
         for(int32 I=0;I<Steps;++I){
             if(Mode==Phase::Replay){
                 if(ReplayFrame+1>=int32(FramesToPlay.size())){
+                    if(alpin::stelvio::canCoast(FramesToPlay.back())){
+                        if(RunoutFrame<alpin::stelvio::RunoutTicks){++RunoutFrame;continue;}
+                        ReplayPaused=true;Carry=0;break;
+                    }
                     if(TV){ReplayPaused=true;Carry=0;}
                     else {Mode=Live.done?Phase::Result:Phase::Ready;ReferenceReplay=false;}
                     Message.Empty();break;
@@ -798,9 +820,20 @@ void AAlpinRacer::Tick(float DeltaSeconds){
             if(!FScreenshotRequest::IsScreenshotRequested())FPlatformMisc::RequestExit(false);
             return;
         }
+        const int32 LastFrame=int32(FramesToPlay.size())-1;
+        RunoutFrame=FMath::Max(0,ReplayFrame-LastFrame);
+        ReplayFrame=FMath::Min(ReplayFrame,LastFrame);
     }
 #endif
+    ResultSeconds=Mode==Phase::Result?ResultSeconds+DeltaSeconds:0.;
     Shown=Mode==Phase::Replay?FramesToPlay[ReplayFrame]:Live;
+    if((Mode==Phase::Result||Mode==Phase::Replay)&&alpin::stelvio::canCoast(Shown))
+        Shown=alpin::stelvio::runout(Shown,Mode==Phase::Replay?RunoutFrame*alpin::Dt:ResultSeconds);
+    if(!StelvioChairLines.IsEmpty()){
+        double LiftTime=Mode==Phase::Result?Live.time+ResultSeconds:Shown.time;
+        if(Mode==Phase::Replay)LiftTime+=RunoutFrame*alpin::Dt;
+        for(const auto& Line : StelvioChairLines)Line->SetSimulationSeconds(LiftTime);
+    }
     if(Mode==Phase::Replay&&ReferenceReplay&&TV&&Best.empty()&&!Simulated)PrepareDuel();
     UpdateRaceAudio();
     TeamRadio();
@@ -834,7 +867,22 @@ void AAlpinRacer::Tick(float DeltaSeconds){
     Camera->SetWorldLocationAndRotation(Cam,CamRot);
     const float SpeedBoost=FMath::Clamp(float((SpeedKmh-105.)/45.),0.f,1.f)*2.8f;
     Camera->SetFieldOfView((Alpine?(NearCam?72.f:77.f):(NearCam?76.f:84.f))+float(Shown.speed)*.27f+SpeedBoost);
-    if(Shot>=2)TVCamera();
+    if(Shot==3 && (Mode==Phase::Replay||Mode==Phase::Result) && alpin::stelvio::canCoast(Shown)){
+        const FVector Eye(alpin::Finish+80.,alpin::center(alpin::Finish)-21.,
+            alpin::height(alpin::Finish,alpin::center(alpin::Finish))+11.5);
+        const FVector Focus(Shown.x,Shown.y,Shown.z+.9);
+        Camera->SetWorldLocationAndRotation(Eye*100.,(Focus-Eye).Rotation());
+        Camera->SetFieldOfView(46.f);
+    }else if(Shot==3 && Mode==Phase::Result && Shown.done && !Driver && Athlete){
+        // Front three-quarter TV shot. Keep the lower third clear for the clock.
+        const FVector Head=Athlete->GetSocketLocation(TEXT("hls_1_c"));
+        const FVector Fwd(std::cos(Shown.yaw),std::sin(Shown.yaw),0.);
+        const FVector Side(-Fwd.Y,Fwd.X,0.);
+        const FVector Focus=Head+Fwd*7.-FVector::UpVector*4.;
+        const FVector Eye=Focus+Fwd*171.+Side*55.+FVector::UpVector*18.;
+        Camera->SetWorldLocationAndRotation(Eye,(Focus-Eye).Rotation());
+        Camera->SetFieldOfView(39.f);
+    }else if(Shot>=2)TVCamera();
     if(CaptureRun){
         // Optional fixed camera for repeatable comparisons with a broadcast.
         // X is a station in metres, Y a centreline offset, Z above local snow.
@@ -925,6 +973,7 @@ void AAlpinHUD::DrawHUD(){
     if(FParse::Param(FCommandLine::Get(),TEXT("AlpinCapture")) && FParse::Param(FCommandLine::Get(),TEXT("GateCam")))return;
     if(!Canvas||!PlayerOwner)return;
     const auto* R=Cast<AAlpinRacer>(PlayerOwner->GetPawn());if(!R)return;
+    if(R->Studio&&R->Studio->Open){DrawStudio(*R->Studio);return;}
     using P=AAlpinRacer::Phase;
     const auto& S=R->Shown;
     const float K=FMath::Min(Canvas->SizeX/1440.f,Canvas->SizeY/860.f);
@@ -1010,16 +1059,19 @@ void AAlpinHUD::DrawHUD(){
     }
     if(!Broadcast){
         DrawRect(Ink,32*K,(Height-83)*K,(Width-64)*K,5*K);
-        DrawRect(Cyan,32*K,(Height-83)*K,(Width-64)*K*float(alpin::Original?alpin::clamp((S.station-alpin::Original->start)/Layout->length,0.,1.):S.x/alpin::Finish),5*K);
+        DrawRect(Cyan,32*K,(Height-83)*K,(Width-64)*K*float(alpin::Original?alpin::clamp((S.station-alpin::Original->start)/Layout->length,0.,1.):alpin::clamp(S.x/alpin::Finish,0.,1.)),5*K);
         Panel(32,Height-68,Width-64,45);
         Label(R->Mode==P::Replay?TEXT("P  Pause / Weiter       J  Nächster Sprung       C  Kamera       V  Wiederholung       H  TV       Enter  Selbst fahren"):
             TEXT("A/D  Lenken   W  Hocke   S / ↓  Bremsen   Leertaste  Sprung drücken   C  Kamera   G  Geist   P  Pause   R  Reset   H  TV   F8  TV-Stil   M  Funk   F10  Haptik/Ton"),47,Height-60,.83f,Snow);
-        if(R->Mode==P::Ready||R->Mode==P::Result||R->Mode==P::Paused){
+        const bool Braking=alpin::stelvio::canCoast(S)&&R->ResultSeconds<alpin::stelvio::RunoutTicks*alpin::Dt;
+        if(R->Mode==P::Ready||(R->Mode==P::Result&&!Braking)||R->Mode==P::Paused){
             Panel(32,Height-362,676,253);
             const bool LegacyError=R->Driver&&S.dnf&&S.tick<alpin::MaxSteps;
             const FString Title=R->Mode==P::Paused?TEXT("PAUSE"):R->Mode==P::Ready?TEXT("ALPIN  /  RACING"):
                 LegacyError?TEXT("SC16 UNTERBROCHEN"):S.dnf?TEXT("ZEITLIMIT"):R->HasRecord?TEXT("NEUE BESTZEIT"):TEXT("ZIEL");
             Label(Title,56,Height-345,1.56f,Snow);
+            if(R->Studio&&R->Mode==P::Ready&&R->Countdown==0.)
+                Label(TEXT("X   Fahrer-Editor"),474,Height-337,.90f,Cyan);
             Label(LegacyError?TEXT("Legacy erneut öffnen"):R->Mode==P::Paused?TEXT("P   Weiter"):R->Countdown>0?FString::Printf(TEXT("Start in %.1f"),R->Countdown):FString(TEXT("ENTER   Rennen starten")),56,Height-286,1.18f,Cyan);
             if(R->Mode==P::Result&&R->Analysis.sector>=0){
                 Label(FString::Printf(TEXT("F   Zeitverlust ansehen   ·   Abschnitt %d   +%.3f s"),R->Analysis.sector+1,R->Analysis.loss),56,Height-239,.9f,Snow);

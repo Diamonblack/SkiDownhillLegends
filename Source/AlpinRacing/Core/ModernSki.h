@@ -14,6 +14,7 @@ struct ModernSki {
     float yawRate=0,pressure=1,landingSpeed=0;
     float dragArea=0,airDrag=0,edgeUse=0,flexion=0,legExtension=0,aeroLift=0;
     float edgeLoad=0,glideDecel=0,travel=0,compressionSpeed=0;
+    float courseDragFactor=1.f,courseSnowFactor=1.f;
     bool initialized=false;
     int holdTicks=0;
 
@@ -53,9 +54,9 @@ struct ModernSki {
             // Flexion is earned by absorbing actual outward motion below.
             dragArea+=.48f*incidence+.13f*(1.f-flexion)+.08f*legExtension;
         }
-        airDrag=.5f*AirDensity*dragArea*speed*speed;
+        airDrag=.5f*AirDensity*dragArea*courseDragFactor*speed*speed;
         // Exact solution of dv/dt = -k v² for this tick's posture.
-        return v*(1.f/(1.f+.5f*AirDensity*dragArea*speed*Step/RaceMass));
+        return v*(1.f/(1.f+.5f*AirDensity*dragArea*courseDragFactor*speed*Step/RaceMass));
     }
     // Lift redirects the relative wind without doing positive work. Project
     // the ski normal perpendicular to velocity and rotate at constant speed.
@@ -140,7 +141,7 @@ struct ModernSki {
         const float lateralG=std::min(2.5f,std::abs(force)/Gravity);
         const float carving=(.14f+.19f*edgeUse*edgeUse)*lateralG*lateralG;
         const float plough=brake*(3.25f+2.f*grip)*load;
-        glideDecel=glideLoss(speed,ski.glide,load);
+        glideDecel=glideLoss(speed,ski.glide,load)*courseSnowFactor;
         const float resistance=glideDecel+carving+plough;
         return v*std::max(0.f,1.f-resistance*Step/std::max(.001f,v.length()));
     }

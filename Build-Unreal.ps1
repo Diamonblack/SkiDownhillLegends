@@ -25,7 +25,7 @@ if($Technique){
     if($RacingMode -ne 'Modern' -or $Piste -like 'SC16*' -or $Piste -eq 'Sonnenjoch' -or $SkiSetup -or $Weather -ne 'Sun'){
         throw 'Technique requires a Modern training layout, default skis and Sun.'
     }
-    $referenceKey=if($Piste -eq 'Stelvio'){'Stelvio-geo1'}else{$Piste}
+    $referenceKey=if($Piste -eq 'Stelvio'){'Stelvio-geo2'}else{$Piste}
     foreach($line in 'late','cut-press'){
         if(!(Test-Path -LiteralPath "$PSScriptRoot\Saved\Test\$referenceKey-$line-sc8.run")){
             throw "Missing $referenceKey-$line-sc8.run. Run Tools\PhysicsTest.ps1 first."
@@ -42,11 +42,21 @@ function Install-RemasterRider([string]$variant){
         Classic='5d1d36a16d7a2dea8ce00bed993d37525a7cb05e5e9a09c3db4c1f4c5d0b3e8f'
         Normals='a508fc99c9a47a8abff3047bee33e9afbb903ce91b6d9d056fdc78a47ff03b52'
         Shared='65ab0857189b74a1871225333099cae9180f879d12828651b48b4175d3ca743e'
+        Skin='738861ba211e7e6067b33fe1d9f6f4d94543e3db9edea7219b08ae0a4c2f793e'
         Sport='480ab18c652ea2b5613666c59aca677f2cf02315cdd747abaaf7cafc24a4f416'
         Woman='78e2aa20ed18cb71e04436811a6497ca642920bff9b421f07e8f61332916b1e9'
     }
     $content=[IO.Path]::GetFullPath("$PSScriptRoot\Content\")
-    foreach($pack in 'Shared','Normals',$variant){
+    $packs=if($variant -eq 'Skin'){'Skin'}else{
+        'Shared','Normals','Skin',$variant
+        # The in-game Modern editor can change outfits and rigs without restarting.
+        if($RacingMode -eq 'Modern'){
+            foreach($other in 'Classic','Sport','Woman'){
+                if($other -ne $variant -and (Test-Path -LiteralPath "$PSScriptRoot\Remaster2027\$other.zip")){$other}
+            }
+        }
+    }
+    foreach($pack in $packs){
         $path="$PSScriptRoot\Remaster2027\$pack.zip"
         if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $checksums[$pack]){
             throw "Unexpected SHA256 for $pack.zip. Restore the archive from this checkout."
@@ -65,6 +75,12 @@ function Install-RemasterRider([string]$variant){
             }
         }finally{$zip.Dispose()}
     }
+}
+# A full local install already has the rider. Only add the optional face materials.
+if(!$sourceOnly -and $RacingMode -eq 'Modern' -and $Rider -ne 'Alpin' -and
+   (Test-Path -LiteralPath "$PSScriptRoot\Content\SC16Rider\Remaster2027\Textures") -and
+   (Test-Path -LiteralPath "$PSScriptRoot\Remaster2027\Skin.zip")){
+    Install-RemasterRider 'Skin'
 }
 if($sourceOnly){
     $model=@{Classic='SC16Rider';Sport='SC16Sport';Woman='SC16Woman'}[$Rider]

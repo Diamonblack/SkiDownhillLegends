@@ -3,6 +3,7 @@
 #include "CompetitionChecks.h"
 #include "LineChecks.h"
 #include "FeedbackChecks.h"
+#include "StelvioChecks.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -34,6 +35,7 @@ int main(int argc,char** argv){
         }
         assert(reference.done&&reference.next==GateCount&&!reference.contacts&&!reference.misses);
         test::checkFrameGroups(keys,samples,reference,&rates);
+        test::checkStelvioLine(samples);
         rates.close();
         std::ofstream file(prefix+"-sc8.run",std::ios::binary);
         file<<samples;file.close();

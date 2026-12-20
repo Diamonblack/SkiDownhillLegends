@@ -1,12 +1,15 @@
 #include "AlpineRegion.h"
 #include "AlpineForest.h"
 #include "Core/RaceSim.h"
+#include "Core/StelvioLifts.h"
+#include "Core/StelvioVenue.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
 #include "Misc/ConfigCacheIni.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Components/TextRenderComponent.h"
 
 namespace {
 double Fade(double A,double B,double V){
@@ -66,7 +69,7 @@ struct FScenery {
             const int32 Width=FMath::Min(TileWidth+1,Stride-T*TileWidth);
             const int32 K=Row*Width+Col%TileWidth;
             const double X=P[I[Q]].X*.01;
-            const bool Flat=X>=alpin::Finish-290.&&X<alpin::Finish+120.&&
+            const bool Flat=X>=alpin::Finish-355.&&X<alpin::Finish+120.&&
                 FMath::Abs(Columns[Col]+Columns[Col+1])<2.*145.;
             auto& Indices=Flat?Apron[T]:Tiles[T].I;
             Indices.Append({K,K+1,K+Width,K+1,K+Width+1,K+Width});
@@ -102,10 +105,13 @@ struct FScenery {
     }
 };
 #include "FinishDistrict.inl"
+#include "RaceFixtures.inl"
+#include "StelvioFixtures.inl"
 }
 
 bool FAlpineRegion::Load(const FString& Key,double Runout){
     Course=Key; End=Runout;
+    MassifHeights.Reset();MassifWeights.Reset();MassifNX=MassifNY=0;MassifStep=0.f;
     DetailEnabled=false; DetailSeed=0;
     const FString Section=FString(TEXT("AlpinScenery."))+Key;
     if(!GConfig||!GConfig->GetFloat(*Section,TEXT("SunElevation"),SunElevation,GGameIni)||
@@ -117,6 +123,16 @@ bool FAlpineRegion::Load(const FString& Key,double Runout){
         if(!DetailEnabled||!GConfig->GetFloat(*Section,Name,Value,GGameIni)||!FMath::IsFinite(Value))return 0.f;
         return FMath::Clamp(Value,0.f,1.f);
     };
+    WallRise=0.f;
+    if(DetailEnabled&&GConfig->GetFloat(*Section,TEXT("WallX"),WallX,GGameIni)
+        &&GConfig->GetFloat(*Section,TEXT("WallY"),WallY,GGameIni)
+        &&GConfig->GetFloat(*Section,TEXT("WallRun"),WallRun,GGameIni)
+        &&GConfig->GetFloat(*Section,TEXT("WallSkew"),WallSkew,GGameIni)
+        &&GConfig->GetFloat(*Section,TEXT("WallRise"),WallRise,GGameIni)
+        &&FMath::IsFinite(WallX)&&FMath::IsFinite(WallY)&&FMath::IsFinite(WallSkew)
+        &&WallRun>0.f&&WallRun<=8000.f&&WallRise>0.f&&WallRise<=350.f){
+        UE_LOG(LogTemp,Display,TEXT("ALPINE_WALL centre=%.0f,%.0f rise=%.0f"),WallX,WallY,WallRise);
+    }else WallRise=0.f;
     Infill=Fraction(TEXT("ForestInfill"));
     Polish=Fraction(TEXT("IcePolish"));
     HasLodge=DetailEnabled&&GConfig->GetFloat(*Section,TEXT("LodgeStation"),LodgeStation,GGameIni)
@@ -135,12 +151,67 @@ bool FAlpineRegion::Load(const FString& Key,double Runout){
             UE_LOG(LogTemp,Display,TEXT("ALPINE_RELIEF material=AlpineRelief"));
         }
     }
+    // Optional venue-specific georeferenced winter cover. No network access
+    // during the race. Keep the existing relief material for unbuilt venues.
+    if(DetailEnabled&&WallRise>0.f){
+        const FString Map=FString::Printf(TEXT("/Game/Alpine/Backdrop/M_%s.M_%s"),*Key,*Key);
+        if(auto* Cover=LoadObject<UMaterialInterface>(nullptr,*Map,nullptr,LOAD_NoWarn)){
+            Range=Cover;
+            UE_LOG(LogTemp,Display,TEXT("ALPINE_BACKDROP material=%s"),*Map);
+        }
+    }
     Timber=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Alpine/M_Lodge.M_Lodge"),nullptr,LOAD_NoWarn);
     if(!Range||!Timber)return false;
     FMemory::Memcpy(&Altitude,Bytes.GetData()+4,4);
     if(Altitude<=0||Altitude>5000)return false;
     Grid.SetNumUninitialized(NX*NY);
     FMemory::Memcpy(Grid.GetData(),Bytes.GetData()+12,NX*NY*4);
+    if(DetailEnabled&&WallRise>0.f){
+        TArray<uint8> ReliefBytes;
+        const FString ReliefPath=FPaths::ProjectContentDir()/TEXT("Alpine/Data")/(Key+TEXT("Massif.dtm"));
+        constexpr int32 HeaderBytes=28,ReliefCells=2048*2048;
+        if(FFileHelper::LoadFileToArray(ReliefBytes,*ReliefPath)&&ReliefBytes.Num()==HeaderBytes+ReliefCells*8&&
+           FMemory::Memcmp(ReliefBytes.GetData(),"SMD1",4)==0){
+            int32 W=0,H=0;FMemory::Memcpy(&W,ReliefBytes.GetData()+4,4);FMemory::Memcpy(&H,ReliefBytes.GetData()+8,4);
+            FMemory::Memcpy(&MassifX0,ReliefBytes.GetData()+12,4);FMemory::Memcpy(&MassifY0,ReliefBytes.GetData()+16,4);
+            FMemory::Memcpy(&MassifStep,ReliefBytes.GetData()+20,4);FMemory::Memcpy(&MassifMean,ReliefBytes.GetData()+24,4);
+            if(W==2048&&H==2048&&MassifStep==5.f&&FMath::IsFinite(MassifMean)){
+                MassifNX=W;MassifNY=H;MassifHeights.SetNumUninitialized(ReliefCells);MassifWeights.SetNumUninitialized(ReliefCells);
+                FMemory::Memcpy(MassifHeights.GetData(),ReliefBytes.GetData()+HeaderBytes,ReliefCells*4);
+                FMemory::Memcpy(MassifWeights.GetData(),ReliefBytes.GetData()+HeaderBytes+ReliefCells*4,ReliefCells*4);
+                // Emphasise measured spurs and channels at the visible mesh scale.
+                // Work in raster coordinates before projection and interpolation.
+                // The input grid, the race corridor and the town remain untouched.
+                const TArray<float> Raw=MassifHeights;
+                constexpr int32 Radius=12; // 60 metres on the 5 m grid.
+                int32 Detailed=0;
+                for(int32 J=Radius;J<H-Radius;++J){
+                    const double Y=MassifY0+(J+.5)*MassifStep;
+                    for(int32 I=Radius;I<W-Radius;++I){
+                        const int32 K=J*W+I;
+                        if(!(Raw[K]>1430.f)||MassifWeights[K]<.02f)continue;
+                        const double X=MassifX0+(I+.5)*MassifStep;
+                        const double Beyond=FMath::Max(-X,X-RasterLength);
+                        const double Far=Fade(1150.,1750.,FMath::Max(Beyond,std::abs(Y)));
+                        if(Far<=0.)continue;
+                        auto Curve=[&](int32 R){
+                            const double Average=.25*(Raw[K-R]+Raw[K+R]+Raw[K-R*W]+Raw[K+R*W]);
+                            return FMath::IsFinite(Average)?Raw[K]-Average:0.;
+                        };
+                        const double DX=Raw[K+4]-Raw[K-4],DY=Raw[K+4*W]-Raw[K-4*W];
+                        const double Grade=std::hypot(DX,DY)/40.;
+                        if(!FMath::IsFinite(Grade)||Grade<.22)continue;
+                        const double Blend=Far*Fade(1430.,1630.,Raw[K])*Fade(.22,.62,Grade);
+                        const double Change=FMath::Clamp(.80*Curve(Radius)+1.15*Curve(5),-12.,10.);
+                        MassifHeights[K]+=float(Blend*Change);
+                        ++Detailed;
+                    }
+                }
+                UE_LOG(LogTemp,Display,TEXT("STELVIO_DTM ridge_samples=%d"),Detailed);
+                UE_LOG(LogTemp,Display,TEXT("STELVIO_DTM loaded=%dx%d step=%.1fm mean=%.1fm"),W,H,MassifStep,MassifMean);
+            }
+        }
+    }
     return true;
 }
 
@@ -163,6 +234,65 @@ FAlpineRegion::FSample FAlpineRegion::Sample(double X,double Y) const {
     return {Get(&FCell::Z)*.1,Get(&FCell::Woods)/255.,Get(&FCell::Town)/255.};
 }
 
+bool FAlpineRegion::MassifSample(double X,double Y,double& Z,double& Weight) const {
+    if(MassifNX<=1||MassifNY<=1)return false;
+    const double LocalX=X,LocalY=Y;
+    const double Station=FMath::Clamp(X,0.,alpin::Finish);
+    const double Offset=alpin::center(Station);
+    Y-=Offset*(1.-Fade(180.,1250.,std::abs(Y-Offset)));
+    X+=Station*(RasterLength/alpin::Finish-1.);
+    const double A=(X-MassifX0)/MassifStep-.5,B=(Y-MassifY0)/MassifStep-.5;
+    if(A<0.||B<0.||A>=MassifNX-1||B>=MassifNY-1)return false;
+    const int32 U=FMath::FloorToInt(A),V=FMath::FloorToInt(B),K=V*MassifNX+U;
+    auto LerpCell=[&](const TArray<float>& Values){
+        const double U0=FMath::Lerp(double(Values[K]),double(Values[K+1]),A-U);
+        const double U1=FMath::Lerp(double(Values[K+MassifNX]),double(Values[K+MassifNX+1]),A-U);
+        return FMath::Lerp(U0,U1,B-V);
+    };
+    const double Absolute=LerpCell(MassifHeights);
+    const double Center=alpin::center(FMath::Clamp(LocalX,-120.,End));
+    const double Distance=FMath::Max(FMath::Abs(LocalY-Center)-19.,FMath::Abs(FMath::Clamp(LocalX,-120.,End)-LocalX));
+    Weight=FMath::Clamp(LerpCell(MassifWeights),0.,1.)*Fade(170.,450.,Distance);
+    if(!FMath::IsFinite(Absolute)||!FMath::IsFinite(Weight)||Weight<=0.)return false;
+    Z=Absolute-Altitude;
+    return true;
+}
+
+// Sculpt a continuous rock step into the DEM. Ribs run down the fall line,
+// with a broken rim, ravines and a long blend onto the original upper slope.
+double FAlpineRegion::WallHeight(double X,double Y) const {
+    const double Along=Y-WallY;
+    if(WallRise<=0.f||std::abs(Along)>=WallRun)return 0.;
+    const double Across=X-WallX-WallSkew*Along;
+    if(Across< -600.||Across>1650.)return 0.;
+    // Break the old broad, noise-softened step into long alpine buttresses.
+    // Distort the fall-line coordinate at two scales so channels converge
+    // naturally instead of reading as parallel stripes across the backdrop.
+    const double Macro=FMath::PerlinNoise2D(FVector2D(Along*.00125,Across*.00032+4.27));
+    const double Bend=Macro+.31*FMath::PerlinNoise2D(FVector2D(Along*.0031,Across*.0008+8.1));
+    const double U=Along+.22*Across+175.*Bend;
+    const double Channel=FMath::PerlinNoise2D(FVector2D(U*.00265,Across*.00082+2.35));
+    const double Rib=FMath::PerlinNoise2D(FVector2D(U*.0078+Channel*.94,Across*.0019+6.32));
+    const double Fine=FMath::PerlinNoise2D(FVector2D(U*.018+Rib*.24,Across*.0042+1.6));
+    // Narrower incisions cut through distinct ribs instead of rounding into
+    // broad hummocks. Fine noise only breaks the crest and ravine edges.
+    const double Ravine=FMath::Abs(Channel+.27*Rib+.10*Fine);
+    const double Incision=FMath::Square(FMath::Max(0.,1.-Ravine/.185));
+    const double RibFace=FMath::Max(0.,1.-FMath::Abs(Channel+.22*Rib-.12)/.34);
+    const double Face=Across+374.*Bend+176.*Channel+78.*Rib;
+    // Two rock bands separated by a sloping ledge. Vary the ledge height
+    // along the face and taper both bands together at the valley margins.
+    const double Shelf=FMath::Clamp(.33+.19*Macro+.11*Rib,.16,.56);
+    const double Foot=Fade(-186.,-106.,Face+38.*Rib);
+    const double Head=Fade(-59.,10.,Face+29.*Fine);
+    const double Rim=FMath::Lerp(Head,Foot,Shelf)*(1.-Fade(72.,925.,Face));
+    const double Bench=Fade(-.30,.48,Macro+.28*Channel);
+    const double Buttress=(.57+.51*Bench+.18*Rib+.08*Fine)*(1.-.88*Incision);
+    const double RockRibs=1.+.39*RibFace+.12*Fine;
+    const double Ends=Fade(-600.,-440.,Across)*(1.-Fade(1450.,1650.,Across));
+    return WallRise*Rim*Buttress*RockRibs*Ends*(1.-Fade(.72,1.,std::abs(Along)/WallRun));
+}
+
 double FAlpineRegion::Height(double X,double Y) const {
     const double Station=FMath::Clamp(X,-120.,End);
     const double Center=alpin::center(Station),D=std::abs(Y-Center);
@@ -170,7 +300,19 @@ double FAlpineRegion::Height(double X,double Y) const {
     if(D<=19.&&Beyond==0.)return alpin::height(X,Y);
     const double Distance=FMath::Max(D-19.,Beyond);
     const double Z=Sample(X,Y).Z;
-    if(Distance>=170.)return Z;
+    auto ApplyMassif=[&](double Base){
+        double DtmZ=0.,Weight=0.;
+        if(!MassifSample(X,Y,DtmZ,Weight))return Base;
+        return FMath::Lerp(Base,DtmZ,Weight);
+    };
+    if(Distance>=170.){
+        if(WallRise<=0.f||Distance<=450.)return ApplyMassif(Z);
+        // The narrow escarpment is art directed in venue coordinates. Apply
+        // it to the blended surface, tapering out above the inhabited floor.
+        const double Ground=ApplyMassif(Z);
+        const double Mask=Fade(950.,1480.,Distance)*Fade(1360.,1510.,Ground+Altitude);
+        return Ground+(Mask>0.?Mask*WallHeight(X,Y):0.);
+    }
     const double Shoulder=alpin::height(Station,Center+(Y<Center?-19.:19.));
     const double Ref=alpin::height(Station,Center);
     const double Edge=D<19.?alpin::height(Station,Y):Shoulder;
@@ -189,8 +331,8 @@ double FAlpineRegion::Height(double X,double Y) const {
         // into individual triangular shadows in grazing sunlight.
         if(HasWinterSun())Swell=FMath::Lerp(Swell,3.8*Broad,Fade(36.,78.,D));
     }
-    return FMath::Lerp(Edge,Ref+Lateral+Swell,Fade(0.,32.,Distance))*(1.-Fade(60.,170.,Distance))
-        +Z*Fade(60.,170.,Distance);
+    return ApplyMassif(FMath::Lerp(Edge,Ref+Lateral+Swell,Fade(0.,32.,Distance))*(1.-Fade(60.,170.,Distance))
+        +Z*Fade(60.,170.,Distance));
 }
 
 double FAlpineRegion::Density(double X,double Y) const {
@@ -206,6 +348,7 @@ double FAlpineRegion::Density(double X,double Y) const {
 // layer has its own stream so it never moves gates, saplings or existing trees.
 void FAlpineRegion::FillForest(TArray<FTransform>& Instances) const {
     if(!Detailed()||Infill<=0.f)return;
+    const bool StelvioForest=Course==TEXT("Stelvio")&&Detailed()&&WallRise>0.f;
     constexpr double Radius=3.6;
     auto Cell=[](const FVector2D& P){
         return FIntPoint(FMath::FloorToInt(P.X/Radius),FMath::FloorToInt(P.Y/Radius));
@@ -224,26 +367,55 @@ void FAlpineRegion::FillForest(TArray<FTransform>& Instances) const {
     };
     const int32 Before=Instances.Num();
     FRandomStream Stream(DetailSeed^0x2a31b);
-    for(int Side:{-1,1})for(double Row=12.;Row<alpin::Finish-85.;Row+=6.8){
-        for(double Col=25.;Col<126.;Col+=7.3){
-            const double X=Row+Stream.FRandRange(-2.8f,2.8f);
-            const double D=Side*(Col+Stream.FRandRange(-2.7f,2.7f));
+    const double RowStep=StelvioForest?5.2:6.8,ColStep=StelvioForest?5.9:7.3;
+    for(int Side:{-1,1})for(double Row=12.;Row<alpin::Finish-85.;Row+=RowStep){
+        for(double Col=StelvioForest?22.:25.;Col<(StelvioForest?158.:126.);Col+=ColStep){
+            const double RowJitter=StelvioForest?2.55:2.8,ColJitter=StelvioForest?2.9:2.7;
+            const double X=Row+Stream.FRandRange(float(-RowJitter),float(RowJitter));
+            const double D=Side*(Col+Stream.FRandRange(float(-ColJitter),float(ColJitter)));
             const double Y=alpin::center(X)+D;
             // Keep the lift cut, finishing stadium and cultivated ground open.
-            if(std::abs(D-37.5)<9.||X>alpin::Finish-90.)continue;
+            if((StelvioForest?(std::abs(D)<26.||std::abs(std::abs(D)-37.5)<9.):std::abs(D-37.5)<9.)
+                ||X>alpin::Finish-90.)continue;
             const auto Ground=Sample(X,Y);
             if(Ground.Town>.14||Ground.Woods<.045)continue;
-            const double Clump=FMath::PerlinNoise2D(FVector2D(X*.027,Y*.036));
-            const double Probability=Infill*Fade(.04,.64,Ground.Woods+.24*Clump);
+            const double Clump=FMath::PerlinNoise2D(FVector2D(X*.031,Y*.038));
+            const double Macro=StelvioForest?
+                FMath::PerlinNoise2D(FVector2D(X*.0091+Y*.0027,Y*.0104-X*.0031)):0.;
+            // Follow mapped forest edges and form irregular stands with gaps.
+            // The higher-frequency term varies individual roots inside each stand.
+            const double Probability=StelvioForest?
+                Infill*Fade(.08,.70,Ground.Woods+.39*Macro+.19*Clump)*
+                    FMath::Clamp(.80+.43*Macro+.23*Clump,.18,1.34):
+                Infill*Fade(.04,.64,Ground.Woods+.24*Clump);
             const FVector2D P(X,Y);
-            if(Stream.FRand()>=Probability||!IsFree(P))continue;
+            if(Stream.FRand()>=Probability||!IsFree(P)||(StelvioForest&&alpin::stelvio::liftCorridor(X,Y)))continue;
             const double Z=Height(X,Y);
             const double Rise=Height(X,Y+2.)-Height(X,Y-2.);
             if(std::abs(Rise)>3.6)continue;
             Roots.Add(Cell(P),P);
-            const double Size=Stream.FRandRange(.68f,1.18f);
+            const double Size=StelvioForest?Stream.FRandRange(.62f,1.24f)*(1.+.13*Macro):
+                Stream.FRandRange(.68f,1.18f);
             Instances.Emplace(FRotator(0.,Stream.FRandRange(0.f,360.f),0.),
                 FVector(X,Y,Z-.52)*100.,FVector(Size));
+        }
+    }
+    if(StelvioForest){
+        // Append the darker stands last to preserve existing planting and species.
+        FRandomStream Margin(DetailSeed^0x5468ab);
+        for(const auto& Stand:alpin::stelvio::ForestShoulder){
+            for(int32 I=0;I<112;++I){
+                const double X=Stand.x+Margin.FRandRange(-13.f,13.f);
+                const double D=Stand.y+Margin.FRandRange(-10.f,10.f);
+                const double Y=alpin::center(X)+D;
+                const FVector2D P(X,Y);
+                if(std::abs(D)<27.||!IsFree(P)||alpin::stelvio::liftCorridor(X,Y))continue;
+                if(std::abs(Height(X,Y-2.)-Height(X,Y+2.))>3.6)continue;
+                Roots.Add(Cell(P),P);
+                const float Size=Margin.FRandRange(1.02f,1.48f);
+                Instances.Emplace(FRotator(0.,Margin.FRandRange(0.f,360.f),0.),
+                    FVector(X,Y,Height(X,Y)-.52)*100.,FVector(Size));
+            }
         }
     }
     UE_LOG(LogTemp,Display,TEXT("ALPINE_INFILL added=%d total=%d"),Instances.Num()-Before,Instances.Num());
@@ -260,28 +432,90 @@ FVector FAlpineRegion::Seam(double X,int Side) const {
 }
 
 void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
+    const bool StelvioForest=Course==TEXT("Stelvio")&&Detailed()&&WallRise>0.f;
     const FVector ToSun=HasWinterSun()?-SunDirection().Vector():FVector(-.669,.743,.7);
     const FVector HorizonDir=ToSun.GetSafeNormal2D();
     const double SunSlope=ToSun.Z/FMath::Max(.001,ToSun.Size2D());
     // Match the exact outline of the racing mesh. Decimate only away from the corridor.
     TArray<double> Columns;
-    for(int D=-8400;D< -400;D+=40)Columns.Add(D);
+    if(MassifNX>0){
+        for(int D=-8400;D< -5120;D+=40)Columns.Add(D);
+        for(int D=-5140;D< -400;D+=20)Columns.Add(D);
+    }else for(int D=-8400;D< -400;D+=40)Columns.Add(D);
     for(int D=-400;D< -70;D+=10)Columns.Add(D);
     const int32 First=Columns.Num();
     Columns.Append(Offsets);
     const int32 Last=Columns.Num()-1;
     for(int D=80;D<400;D+=10)Columns.Add(D);
-    for(int D=400;D<=8400;D+=40)Columns.Add(D);
+    if(MassifNX>0){
+        for(int D=400;D<=5140;D+=20)Columns.Add(D);
+        for(int D=5160;D<=8400;D+=40)Columns.Add(D);
+    }else for(int D=400;D<=8400;D+=40)Columns.Add(D);
     const int32 Stride=Columns.Num();
-    FScenery Land,Canopy;
+    FScenery Land;
+    // Keep crown triangles in narrow strips so a distant hillside can be
+    // culled independently of the visible side of the valley.
+    const bool SplitCrowns=StelvioForest&&!FParse::Param(FCommandLine::Get(),TEXT("StelvioForestBaseline"));
+    TArray<FScenery> CrownBands;
+    constexpr int32 BandCount=4;
+    constexpr double BandWidth=3000./BandCount;
+    const int32 ChunksPerBatch=SplitCrowns?3:1;
+    int32 LandscapeChunks=0;
+    CrownBands.SetNum(SplitCrowns?BandCount:1);
+    if(StelvioForest)UE_LOG(LogTemp,Display,TEXT("ALPINE_CROWN_BANDS count=%d chunks=%d"),CrownBands.Num(),ChunksPerBatch);
     FRandomStream Stand(643833);
     if(DetailEnabled)Stand.Initialize(DetailSeed);
+    auto FarForestCover=[this](double X,double Y){
+        // Warp the coarse land-cover edge with a low-frequency field so
+        // clearing margins form broad, connected coves instead of grid lines.
+        const double A=FMath::PerlinNoise2D(FVector2D(X*.0019+Y*.00055,Y*.0023-X*.00042));
+        const double B=FMath::PerlinNoise2D(FVector2D(X*.00135-Y*.00048,Y*.0017+X*.00031));
+        const double QueryX=X+68.*A+24.*B;
+        const double QueryY=Y+61.*B-19.*A;
+        const double Broad=FMath::PerlinNoise2D(FVector2D(X*.00115+Y*.00028,Y*.00102-X*.00024));
+        const double Fine=FMath::PerlinNoise2D(FVector2D(X*.0036-Y*.00071,Y*.00315+X*.00052));
+        const double Island=Fade(-.38,.25,.72*Broad+.28*Fine);
+        return FMath::Clamp(Sample(QueryX,QueryY).Woods*(.12+.88*Island),0.,1.);
+    };
     TArray<FTransform> WinterTrees;
+    // Keep the distant tree line independent of trackside species, their
+    // random stream and the culling distance of the close spruce meshes.
+    FRandomStream Distant(DetailSeed^0x73561);
+    FScenery Canopy;
+    int32 RidgeTrees=0,MeadowTrees=0;
+    auto PlantDistant=[&](const FVector& Base,bool Meadow){
+        const double Scale=Distant.FRandRange(.59f,1.28f);
+        const double H=Scale*(Meadow?1350.:1430.);
+        const double W=H*Distant.FRandRange(.177f,.294f);
+        const double Spin=Distant.FRandRange(0.f,6.28f);
+        const float Tone=Distant.FRandRange(.58f,1.55f);
+        const float Larch=Distant.FRand()<.22f?1.f:0.f;
+        const FLinearColor Leaf((.012f+.016f*Larch)*Tone,(.023f+.003f*Larch)*Tone,.019f*Tone);
+        // Split the silhouettes of tall specimens visible through the lift
+        // corridor. Keep short background crowns at five triangles each.
+        const bool Layered=Meadow||(Scale>1.02&&Larch==0.f);
+        for(int32 Tier=0;Tier<(Layered?2:1);++Tier){
+            const int32 FirstPoint=Canopy.P.Num();
+            for(int32 S=0;S<5;++S){
+                const double A=Spin+Tier*.69+S*2.*alpin::Pi/5.;
+                const FVector Dir(std::cos(A),std::sin(A),0.);
+                Canopy.P.Add(Base+Dir*(W*(Tier?.64:1.)*Distant.FRandRange(.78f,1.16f))+
+                    FVector(0.,0.,(Tier?.32*H:-185.)+Distant.FRandRange(-50.f,50.f)));
+                Canopy.N.Add((Dir+FVector(0,0,.32)).GetSafeNormal());
+                Canopy.C.Add(Leaf);
+            }
+            Canopy.P.Add(Base+FVector(.12*W*std::cos(Spin),.12*W*std::sin(Spin),H*(Layered&&!Tier?.69:1.)));
+            Canopy.N.Add(FVector::UpVector);
+            Canopy.C.Add(Leaf*1.52f);
+            for(int32 S=0;S<5;++S)Canopy.I.Append({FirstPoint+S,FirstPoint+5,FirstPoint+(S+1)%5});
+        }
+    };
     const bool WinterForest=DetailEnabled&&LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Alpine/Winter/SM_spruce0/SM_spruce0/StaticMeshes/SM_spruce0.SM_spruce0"),nullptr,LOAD_NoWarn);
     int32 Crowns=0;
     int32 Faces=0;
     for(int X=-8400;X<13200;){
-        const int Next=X+(X< -400||X>=4800?40:10);
+        const bool DtmRows=MassifNX>0&&((X>=-1280&&X< -400)||(X>=4800&&X<8800));
+        const int Next=X+(DtmRows?20:(X< -400||X>=4800?40:10));
         if(Land.P.IsEmpty())Land.P.Reserve(65*Stride);
         for(int Row=Land.P.IsEmpty()?0:1;Row<=1;++Row){
             const double T=Row==0?X:Next;
@@ -312,13 +546,41 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
                     const double Bare=Fade(.035,.205,Slope+.073*(Ridged-.5)+.035*Scatter);
                     const double Exposure=FMath::Clamp(.21+.48*Bare+.30*(1.-Snowline)+.12*(Geology-.5),0.,1.);
                     const double RockPatch=Border*FMath::Clamp(Exposure*(.66+.34*Ridged),0.,1.);
-                    const double Wood=Border*Fade(.035,.70-.19*Infill,Data.Woods)*(.96+.04*Scatter);
+                    const double ForestPatch=StelvioForest?FMath::PerlinNoise2D(FVector2D(
+                        T*.0054+Y*.0021+Scatter*.19,Y*.0068-T*.0014)):0.;
+                    const double Wood=StelvioForest?
+                        Border*Fade(.035,.70-.15*Infill,Data.Woods+.14*ForestPatch)*
+                            FMath::Clamp(.80+.27*ForestPatch,.58,1.08):
+                        Border*Fade(.035,.70-.19*Infill,Data.Woods)*(.96+.04*Scatter);
                     const FLinearColor DarkRock(.033f,.038f,.041f),LightRock(.105f,.089f,.072f);
                     const FLinearColor Stone=FMath::Lerp(DarkRock,LightRock,float(Geology));
                     const FLinearColor Snow(.735f,.79f,.855f),Forest(.010f,.018f,.016f);
                     Tint=FMath::Lerp(Snow,Stone,float(RockPatch));
                     Tint=FMath::Lerp(Tint,Forest,float(Wood));
                     Tint=FMath::Lerp(Tint,FLinearColor(.125f,.105f,.082f),float(Data.Town*Border*.78));
+                    if(WallRise>0.f){
+                        // Shaded ravines, sunlit rock ribs and patches of exposed
+                        // winter grass below the snowline. Keep the race area intact.
+                        const double Far=Fade(500.,1250.,FMath::Max(std::abs(D),std::abs(T-Station)));
+                        if(Far>0.){
+                            const double Flute=FMath::PerlinNoise2D(FVector2D(
+                                (Y+.17*T)*.0107+Scatter*.41,T*.0033+Z*.003));
+                            const double Grain=FMath::PerlinNoise2D(FVector2D(
+                                T*.013+Y*.006,Y*.014-Z*.008));
+                            const double Crag=Fade(.09,.32,Slope+.124*Flute+.083*Grain);
+                            const double Basin=1.-Fade(1230.,1680.,Level+210.*SnowNoise+96.*Grain);
+                            const double Woods=Fade(.04,.64,Data.Woods+(StelvioForest?.29*Grain+.13*Flute:.26*Grain))*(1.-.87*Crag);
+                            const double Drifts=Fade(.30,.70,SnowNoise+.38*Grain-.27*Crag);
+                            const FLinearColor Heath(.18f,.128f,.066f);
+                            const FLinearColor Cliff=FMath::Lerp(FLinearColor(.012f,.014f,.023f),
+                                FLinearColor(.095f,.076f,.063f),float(Fade(-.62,.65,Flute+.41*Grain+.35*N.Y)));
+                            FLinearColor Cover=FMath::Lerp(Tint,Heath,float(.91*Basin*(1.-Drifts)));
+                            Cover=FMath::Lerp(Cover,Cliff,float(Crag*(1.-.78*Drifts)));
+                            Cover=FMath::Lerp(Cover,Forest,float(.96*Woods));
+                            Cover*=float(FMath::Clamp(.92+.65*Grain+.43*Flute,.32,1.42));
+                            Tint=FMath::Lerp(Tint,Cover,float(Far));
+                        }
+                    }
                     // Keep the horizon approximation beyond the dynamic cascades.
                     // Inside them the actual relief already occludes direct light.
                     const double HorizonWeight=HasWinterSun()?Fade(3000.,3900.,FMath::Max(
@@ -326,7 +588,8 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
                     if(HorizonWeight>0.){
                         double Horizon=-1.;
                         for(double R:{100.,270.,610.,1280.,2640.}){
-                            const double H=Sample(T+HorizonDir.X*R,Y+HorizonDir.Y*R).Z;
+                            const double HX=T+HorizonDir.X*R,HY=Y+HorizonDir.Y*R;
+                            const double H=WallRise>0.f?Height(HX,HY):Sample(HX,HY).Z;
                             Horizon=FMath::Max(Horizon,(H-Z)/R);
                         }
                         const float Occlusion=float(HorizonWeight*(HasWinterSun()?
@@ -353,29 +616,83 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
             Land.I.Append({K,K+1,K+Stride,K+1,K+Stride+1,K+Stride});
             // Place the simplified crowns on the rendered triangles, including coarse cells.
             const double D=std::abs(Columns[J]);
+            if(StelvioForest&&MassifNX>0){
+                const FVector& Corner=Land.P[K];
+                const double WorldY=Corner.Y*.01;
+                const double Level=Corner.Z*.01+Altitude;
+                const double FaceDistance=std::abs(X-WallX-WallSkew*(WorldY-WallY));
+                const double AlongWall=std::abs(WorldY-WallY);
+                const bool Ridge=D>1500.&&AlongWall<WallRun+440.&&
+                    FaceDistance<1750.&&Level>1300.&&Level<2400.;
+                const bool Meadow=WorldY< -200.&&WorldY> -980.&&X>455&&X<1180;
+                if((Ridge||Meadow)&&Land.N[K].Z>.59){
+                    const auto Cell=Sample(X,WorldY);
+                    const double Group=FMath::PerlinNoise2D(FVector2D(X*.010+WorldY*.002,WorldY*.014-X*.003));
+                    const double Fringe=FMath::PerlinNoise2D(FVector2D(X*.037,WorldY*.031));
+                    // Feather the upper edge in altitude and along both axes.
+                    // A fixed last row outlines the terrain tile in telephoto shots.
+                    const double Drift=240.*Group+105.*Fringe;
+                    const double Edge=Ridge?Fade(1300.,1440.,Level)*(1.-Fade(1930.,2280.,Level-Drift*.55))*
+                        Fade(1500.,1730.,D)*Fade(.59,.79,Land.N[K].Z)*
+                        (1.-Fade(860.,1550.,FaceDistance+Drift))*(1.-Fade(WallRun-340.,WallRun+310.,AlongWall-Drift)):
+                        Fade(455.,560.,X)*(1.-Fade(960.,1180.,X))*Fade(200.,340.,D)*(1.-Fade(790.,980.,D));
+                    const double Pattern=Ridge?Fade(.005,.63,Cell.Woods+.33*Group+.125*Fringe+
+                        .24*Fade(.69,.88,Land.N[K].Z)):
+                        Fade(-.08,.38,Group+.37*Fringe)*(1.-.56*Cell.Woods);
+                    const double Area=(Next-X)*(Columns[J+1]-Columns[J]);
+                    const double Count=Area*Edge*Pattern*(1.-Fade(.035,.24,Cell.Town))/(Meadow?24.:88.);
+                    const int32 Amount=FMath::FloorToInt(Count+Distant.FRand());
+                    for(int32 T=0;T<Amount;++T){
+                        const double U=Distant.FRand(),V=Distant.FRand();
+                        const FVector Base=U+V<=1.?Corner+(Land.P[K+1]-Corner)*U+(Land.P[K+Stride]-Corner)*V:
+                            Land.P[K+Stride+1]*(U+V-1.)+Land.P[K+1]*(1.-V)+Land.P[K+Stride]*(1.-U);
+                        if(alpin::stelvio::liftCorridor(Base.X*.01,Base.Y*.01))continue;
+                        PlantDistant(Base,Meadow);
+                        if(Meadow)++MeadowTrees;else ++RidgeTrees;
+                    }
+                }
+            }
             if(D<134.||D>1500.||X< -400||X>End+1550.)continue;
             const FVector& P=Land.P[K];
-            const double Cover=Sample(P.X*.01,P.Y*.01).Woods;
-            if(Cover<.29||Land.N[K].Z<.64)continue;
+            // A straight transition between culled meshes and persistent
+            // crowns leaves a cut line across the meadow from the start.
+            // Switch whole groups together along an irregular forest edge.
+            double StandLimit=360.;
+            if(StelvioForest&&D>=190.&&D<=460.){
+                const double Grove=FMath::PerlinNoise2D(FVector2D(P.X*.000079,P.Y*.000051));
+                const double Fold=FMath::PerlinNoise2D(FVector2D(P.X*.000216,P.Y*.000183));
+                StandLimit=FMath::Clamp(312.+143.*Grove+55.*Fold,205.,450.);
+            }
+            const bool FarStand=StelvioForest&&(D>=StandLimit||X>=End+360.);
+            const double Cover=FarStand?FarForestCover(P.X*.01,P.Y*.01):Sample(P.X*.01,P.Y*.01).Woods;
+            if(Cover<(FarStand?.18:.29)||Land.N[K].Z<.64)continue;
             // Keep the opposite slopes forested after the high-detail spruces cull.
-            const bool DetailedStand=WinterForest&&D<360.&&X<End+360.;
+            const bool DetailedStand=WinterForest&&D<StandLimit&&X<End+360.;
             const double Area=(Next-X)*(Columns[J+1]-Columns[J]);
-            const double Expected=Area/(DetailedStand?110.:170.);
+            const double Expected=Area/(StelvioForest?(DetailedStand?98.:145.):(DetailedStand?110.:170.));
             const int32 Attempts=FMath::FloorToInt(Expected);
             const int32 TreeAttempts=WinterForest?Attempts+(Stand.FRand()<Expected-Attempts?1:0):
                 FMath::Max(1,int32(Area/125.));
             for(int32 Tree=0;Tree<TreeAttempts;++Tree){
-                if(Stand.FRand()>Cover*.94)continue;
+                // Preserve the established random stream exactly for every
+                // non-far stand, including candidate acceptance before jitter.
+                if(!FarStand&&Stand.FRand()>Cover*.94)continue;
                 const double U=Stand.FRand(),V=Stand.FRand();
                 const FVector Base=U+V<=1.?P+(Land.P[K+1]-P)*U+(Land.P[K+Stride]-P)*V:
                     Land.P[K+Stride+1]*(U+V-1.)+Land.P[K+1]*(1.-V)+Land.P[K+Stride]*(1.-U);
-                const double Size=Stand.FRandRange(.62f,1.3f);
+                if(StelvioForest&&alpin::stelvio::liftCorridor(Base.X*.01,Base.Y*.01))continue;
+                const double LocalCover=FarStand?FarForestCover(Base.X*.01,Base.Y*.01):Cover;
+                if(FarStand&&Stand.FRand()>LocalCover*.94)continue;
+                const double HeightPatch=FarStand?FMath::PerlinNoise2D(FVector2D(
+                    Base.X*.000021+Base.Y*.000005,Base.Y*.000024-Base.X*.000004)):0.;
+                const double Size=Stand.FRandRange(.62f,1.3f)*(FarStand?FMath::Clamp(1.+.17*HeightPatch,.80,1.20):1.);
                 // Layer irregular, snow-tipped whorls close to the route. Use fewer
                 // rings across the valley, retaining the silhouette at racing speed.
                 const float Light=Stand.FRandRange(.60f,1.3f);
                 const double Distance=FMath::Max(D,FMath::Max(0.,X-End));
-                const int32 Tiers=WinterForest?2:(Distance<480.?4:Distance<850.?2:1);
-                const int32 Sides=Tiers==4?6:4;
+                const int32 Tiers=StelvioForest?(WinterForest?3:(Distance<480.?4:Distance<850.?2:1)):
+                    (WinterForest?2:(Distance<480.?4:Distance<850.?2:1));
+                const int32 Sides=StelvioForest?(Tiers>=3?6:5):(Tiers==4?6:4);
                 const double Turn=Stand.FRandRange(0.f,6.28f);
                 if(DetailedStand){
                     const float TreeScale=float(Size*Stand.FRandRange(.82f,1.16f));
@@ -383,44 +700,63 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
                     ++Crowns;
                     continue;
                 }
+                const int32 BandIndex=FMath::Clamp(FMath::FloorToInt((Columns[J]+1500.)/BandWidth),0,CrownBands.Num()-1);
+                FScenery& CrownMesh=CrownBands[BandIndex];
                 for(int Tier=0;Tier<Tiers;++Tier){
                     const double F=double(Tier)/Tiers;
                     const double R=Size*(325.-205.*F)*(1.+.23*Infill);
-                    const int32 B=Canopy.P.Num();
-                    const double Z=(Tier==0?-210.:F*1270.)*Size;
-                    const double Peak=(F+(1.-F)*.46+.54/Tiers)*1390.*Size;
+                    const int32 B=CrownMesh.P.Num();
+                    const double Z=(Tier==0?(StelvioForest?-170.:-210.):F*(StelvioForest?1180.:1270.))*Size;
+                    const double Peak=(F+(1.-F)*(StelvioForest?.48:.46)+(StelvioForest?.52:.54)/Tiers)*
+                        (StelvioForest?1360.:1390.)*Size;
                     for(int J2=0;J2<Sides;++J2){
                         const double Angle=Turn+Tier*.69+J2*2.*alpin::Pi/Sides;
                         const FVector Dir(std::cos(Angle),std::sin(Angle),0.);
-                        Canopy.P.Add(Base+Dir*(R*Stand.FRandRange(.82f,1.19f))+FVector(0,0,Z+Stand.FRandRange(-60.f,60.f)));
-                        Canopy.N.Add((Dir+FVector(0,0,.29)).GetSafeNormal());
-                        if(DetailEnabled)Canopy.C.Emplace(.012f*Light,.019f*Light,.016f*Light);
-                        else Canopy.C.Emplace(.017f*Light,.046f*Light,.041f*Light);
+                        CrownMesh.P.Add(Base+Dir*(R*Stand.FRandRange(.82f,1.19f))+FVector(0,0,Z+Stand.FRandRange(-60.f,60.f)));
+                        CrownMesh.N.Add((Dir+FVector(0,0,.29)).GetSafeNormal());
+                        if(DetailEnabled)CrownMesh.C.Emplace(.012f*Light,.019f*Light,.016f*Light);
+                        else CrownMesh.C.Emplace(.017f*Light,.046f*Light,.041f*Light);
                     }
-                    Canopy.P.Add(Base+FVector(0,0,Peak));
-                    Canopy.N.Add(FVector::UpVector);
+                    CrownMesh.P.Add(Base+FVector(0,0,Peak));
+                    CrownMesh.N.Add(FVector::UpVector);
                     const float Frost=DetailEnabled?.021f:(Tiers>1?.37f:.14f);
-                    if(DetailEnabled)Canopy.C.Emplace(Frost*Light,(Frost+.008f)*Light,(Frost+.005f)*Light);
-                    else Canopy.C.Emplace(Frost*Light,(Frost+.066f)*Light,(Frost+.07f)*Light);
-                    for(int J2=0;J2<Sides;++J2)Canopy.I.Append({B+J2,B+Sides,B+(J2+1)%Sides});
+                    if(DetailEnabled)CrownMesh.C.Emplace(Frost*Light,(Frost+.008f)*Light,(Frost+.005f)*Light);
+                    else CrownMesh.C.Emplace(Frost*Light,(Frost+.066f)*Light,(Frost+.07f)*Light);
+                    for(int J2=0;J2<Sides;++J2)CrownMesh.I.Append({B+J2,B+Sides,B+(J2+1)%Sides});
                 }
                 ++Crowns;
             }
         }
         X=Next;
         if(Land.P.Num()>=65*Stride||X==13200){
+            const bool FlushCrowns=(++LandscapeChunks%ChunksPerBatch==0)||X==13200;
             Faces+=Land.I.Num()/3;
             if(HasWinterSun())Land.SendTerrain(Owner,Range,Columns);
             else Land.Send(Owner,Range,false);
             Land=FScenery();
-            Canopy.Send(Owner,Timber,false);
-            Canopy=FScenery();
+            if(FlushCrowns){
+                for(FScenery& Band:CrownBands){Band.Send(Owner,Timber,false);Band=FScenery();}
+                if(!Canopy.P.IsEmpty()){Canopy.Send(Owner,Timber,false);Canopy=FScenery();}
+            }
         }
     }
 
+    if(StelvioForest)UE_LOG(LogTemp,Display,TEXT("STELVIO_GROVES ridge=%d meadow=%d"),RidgeTrees,MeadowTrees);
+    if(WinterForest&&StelvioForest){
+        // Taper the existing conifer stand into the far edge of the finish village.
+        FRandomStream Wedge(DetailSeed^0x73C1A9);
+        for(int32 I=0;I<15;++I){
+            const double X=alpin::Finish-255.+I*17.;
+            const double Y=alpin::center(X)+174.+Wedge.FRandRange(-1.f,1.f)*(16.-I);
+            const FVector Base(100.*X,100.*Y,100.*Height(X,Y));
+            const float Scale=Wedge.FRandRange(.82f,1.16f);
+            WinterTrees.Emplace(FRotator(0,Wedge.FRandRange(0.f,360.f),0.),Base,FVector(Scale));
+            ++Crowns;
+        }
+    }
     if(WinterForest&&WinterTrees.Num())AlpineForest::Plant(Owner,WinterTrees,DetailSeed,true,Infill);
-
     if(DetailEnabled&&Course==TEXT("Stelvio")){
+        BuildStelvioFixtures(Owner,*this,Timber);
         auto MakeCliffGroup=[&](const TCHAR* Path,int32 CullStart,int32 CullEnd)->UHierarchicalInstancedStaticMeshComponent*{
             auto* Mesh=LoadObject<UStaticMesh>(nullptr,Path,nullptr,LOAD_NoWarn);
             if(!Mesh)return nullptr;

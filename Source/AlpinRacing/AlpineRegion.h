@@ -6,6 +6,9 @@ class FAlpineRegion {
     struct FCell { int16 Z; uint8 Woods, Town; };
     static constexpr int32 NX=931, NY=481;
     TArray<FCell> Grid;
+    TArray<float> MassifHeights,MassifWeights;
+    int32 MassifNX=0,MassifNY=0;
+    float MassifX0=0.f,MassifY0=0.f,MassifStep=0.f,MassifMean=0.f;
     UMaterialInterface* Range=nullptr;
     UMaterialInterface* Timber=nullptr;
     FString Course;
@@ -14,12 +17,16 @@ class FAlpineRegion {
     int32 Altitude=0;
     float Infill=0.f,Polish=0.f;
     float SunElevation=0.f, SunRayYaw=0.f;
+    // Opposite valley escarpment, defined in local metres per venue.
+    float WallX=0.f, WallY=0.f, WallRun=0.f, WallSkew=0.f, WallRise=0.f;
+    double WallHeight(double X,double Y) const;
     float LodgeStation=0.f,LodgeOffset=0.f;
     bool HasLodge=false;
     bool DetailEnabled=false;
     int32 DetailSeed=0;
     struct FSample { double Z, Woods, Town; };
     FSample Sample(double X,double Y) const;
+    bool MassifSample(double X,double Y,double& Z,double& Weight) const;
 public:
     int32 StartAltitude() const { return Altitude; }
     bool Load(const FString& Key,double Runout);

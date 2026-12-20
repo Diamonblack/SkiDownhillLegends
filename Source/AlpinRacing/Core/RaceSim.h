@@ -8,6 +8,7 @@
 #include <bit>
 #include "PisteData.h"
 #include "StelvioGeometry.h"
+#include "StelvioPace.h"
 #include "ModernSki.h"
 #include "SkiSurface.h"
 #include "SC16Track.h"
@@ -22,7 +23,14 @@ inline const Layout* Practice = nullptr;
 inline double Finish = 1440.0;
 inline int GateCount = 20;
 inline bool isStelvio(){return Practice&&std::string_view(Practice->key)=="Stelvio";}
-inline const char* courseRevision(){return isStelvio()?"-geo1":"";}
+// Include the layout revision in both local replay names and the Cup event.
+// Old input streams retain their own files and cannot become course records.
+inline const char* courseRevision(const Layout* layout=Practice){
+    return layout&&std::string_view(layout->key)=="Stelvio"?"-geo2":"";
+}
+inline std::string competitionKey(const Layout& layout){
+    return std::string(layout.key)+courseRevision(&layout);
+}
 // Only the matching SC16 mesh and maps share world coordinates.
 inline const CourseMaps* Maps=nullptr;
 inline void selectLayout(const Layout* layout,const CourseMaps* maps=nullptr){
@@ -164,6 +172,7 @@ struct State : Setup {
         const int condition=weather==3?1:weather;
         groundAlpha=Maps?Maps->ground[condition].read(body.position.x,body.position.z):-1.f;
         tuning=sc::TuningTable(values(),weather==3).sample(sc::Weather(condition),groundAlpha,weather==3);
+
     }
     double distance()const{return Original?station:x;}
     void placeOnTrack(float at,bool start){
@@ -295,6 +304,11 @@ inline void step(State& s,sc::Control input,MotionDriver driver={}){
     const float oldDistance=s.body.flightLength;
     const float priorY=s.body.velocity().y;
     if(Maps)s.readSurface();
+    if(!driver && isStelvio()){
+        const auto pace=stelvio::resistance(s.x);
+        s.modern.courseDragFactor=pace.drag;
+        s.modern.courseSnowFactor=pace.snow;
+    }
     const bool terrain=driver?driver.advance(driver.session,s,input):s.modern.tick(s.body,input,s.tuning,snow);
     if(s.dnf)return;
     if(!terrain){

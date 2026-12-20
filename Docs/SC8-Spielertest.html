@@ -106,9 +106,9 @@ byId('save').onclick=()=>{
  if(!form.reportValidity())return;
  const meta=[...byId('meta').querySelectorAll('input,select')];
  const header=['strecke','version',...meta.map(e=>e.name),'variante','phase','lauf','zeit_ms','torfehler','dnf','notiz','kontrolle','koennen','spass','nochmal'];
- const data=[header,...rows.map(row=>['Stelvio geo1','SC8',...meta.map(e=>e.value),...row])];
+ const data=[header,...rows.map(row=>['Stelvio geo2','SC8',...meta.map(e=>e.value),...row])];
  const href=URL.createObjectURL(new Blob(['\ufeff'+data.map(row=>row.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
- const link=document.createElement('a');link.href=href;link.download='Stelvio-SC8-Spielertest.csv';link.click();setTimeout(()=>URL.revokeObjectURL(href),1500);
+ const link=document.createElement('a');link.href=href;link.download='Stelvio-geo2-SC8-Spielertest.csv';link.click();setTimeout(()=>URL.revokeObjectURL(href),1500);
 };
 arrange();
 </script></html>

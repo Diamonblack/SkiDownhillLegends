@@ -1,5 +1,7 @@
 #include "RacerVisual.h"
 #include "RacingMode.h"
+#include "Core/RacerExpression.h"
+#include "Materials/MaterialInterface.h"
 
 #include "Animation/AnimSequence.h"
 #include "Components/PoseableMeshComponent.h"
@@ -59,6 +61,48 @@ void ApplyBrakePose(UPoseableMeshComponent* Mesh,double Weight){
     Mesh->MarkRefreshTransformDirty();
     Mesh->RefreshBoneTransforms();
 }
+// The remaster's jaw and lip joints are direct children of the head. Convert
+// anatomical directions from the bind pose, independent of animated head roll.
+FVector ApplyExpression(UPoseableMeshComponent* Mesh,const alpin::Expression& Pose){
+    static const FName HeadName(TEXT("hls_1_c")),JawName(TEXT("kfr_c"));
+    static const FName LeftName(TEXT("mnd_l")),RightName(TEXT("mnd_r"));
+    const int32 Head=Mesh->GetBoneIndex(HeadName),Jaw=Mesh->GetBoneIndex(JawName);
+    const int32 Left=Mesh->GetBoneIndex(LeftName),Right=Mesh->GetBoneIndex(RightName);
+    if(Head==INDEX_NONE||Jaw==INDEX_NONE||Left==INDEX_NONE||Right==INDEX_NONE)return FVector::ZeroVector;
+    const auto& Ref=Mesh->GetSkinnedAsset()->GetRefSkeleton();
+    FQuat Rest=FQuat::Identity;
+    for(int32 I=Head;I!=INDEX_NONE;I=Ref.GetParentIndex(I))
+        Rest=Ref.GetRefBonePose()[I].GetRotation()*Rest;
+    const FVector Across=Rest.UnrotateVector(FVector::ForwardVector);
+    const FVector Up=Rest.UnrotateVector(FVector::UpVector);
+    auto& Bones=Mesh->BoneSpaceTransforms;
+    auto& Chin=Bones[Jaw];
+    // The exported jaw weights overlap along the lip seam. Keep the joint's
+    // motion small and distribute the remaining excursion with a continuous
+    // rest-space mask on the skin material, including the reduced LODs.
+    const double Angle=FMath::DegreesToRadians(Pose.jawDegrees);
+    const FQuat Hinge(Across,-FMath::Min(Angle*.12,.008));
+    Chin.SetRotation((Hinge*Chin.GetRotation()).GetNormalized());
+    Bones[Left].AddToTranslation(Up*Pose.lift+Across*Pose.width);
+    Bones[Right].AddToTranslation(Up*Pose.lift-Across*Pose.width);
+    return Rest.UnrotateVector(FVector(0.,-2.6,-9.6))*std::sin(Angle);
+}
+
+void SetRaceSkin(UPoseableMeshComponent* Mesh){
+    for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot){
+        const auto* Original=Mesh->GetMaterial(Slot);
+        if(!Original)continue;
+        FString Variant=Original->GetName();
+        if(!Variant.RemoveFromStart(TEXT("M_2027_Face_")))continue;
+        const FString Name=TEXT("M_RaceSkin_")+Variant;
+        const FString Path=TEXT("/Game/SC16Rider/Remaster2027/Materials/")+Name+TEXT(".")+Name;
+        if(auto* Skin=LoadObject<UMaterialInterface>(nullptr,*Path,nullptr,LOAD_NoWarn)){
+            Mesh->SetMaterial(Slot,Skin);
+            UE_LOG(LogTemp,Display,TEXT("ALPIN_SKIN slot=%d material=%s"),Slot,*Name);
+        }else UE_LOG(LogTemp,Warning,TEXT("Missing %s, keeping original face"),*Path);
+    }
+}
+
 struct FVisualSet {
     USkeletalMesh* Asset=nullptr;
     UAnimSequence* Animations[UE_ARRAY_COUNT(ClipNames)]{};
@@ -83,16 +127,17 @@ FName RacerAnkle(const UPoseableMeshComponent* Mesh,bool Right){
     return Right?TEXT("foot_R"):TEXT("foot_L");
 }
 
-UPoseableMeshComponent* CreateRacerVisual(AActor* Owner,FAlpinMotionBank& Clips){
+UPoseableMeshComponent* CreateRacerVisual(AActor* Owner,FAlpinMotionBank& Clips,const TCHAR* OverrideRider){
     FString Rider;
     FParse::Value(FCommandLine::Get(),TEXT("Rider="),Rider);
+    if(OverrideRider)Rider=OverrideRider;
     if(RacingMode::Legacy()&&Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase))Rider=TEXT("Classic");
     const TCHAR* Name=Rider.Equals(TEXT("Sport"),ESearchCase::IgnoreCase)?TEXT("SC16Sport"):
         Rider.Equals(TEXT("Woman"),ESearchCase::IgnoreCase)?TEXT("SC16Woman"):
         Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase)?TEXT("AlpinRacer"):TEXT("SC16Rider");
     FVisualSet Set;
     if(!Set.Load(Name)){
-        if(RacingMode::Remaster()||RacingMode::Legacy()||Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase)||!Set.Load(TEXT("AlpinRacer")))return nullptr;
+        if(OverrideRider||RacingMode::Remaster()||RacingMode::Legacy()||Rider.Equals(TEXT("Alpin"),ESearchCase::IgnoreCase)||!Set.Load(TEXT("AlpinRacer")))return nullptr;
     }
     USkeletalMesh* Asset=Set.Asset;
     UE_LOG(LogTemp,Display,TEXT("ALPIN_RIDER_MESH name=%s lods=%d"),*Asset->GetName(),Asset->GetLODNum());
@@ -107,8 +152,9 @@ UPoseableMeshComponent* CreateRacerVisual(AActor* Owner,FAlpinMotionBank& Clips)
     Sampler->RegisterComponent();
     Sampler->SetComponentTickEnabled(false);
     Sampler->SetAnimationMode(EAnimationMode::AnimationSingleNode);
-    auto* Mesh=NewObject<UPoseableMeshComponent>(Owner,TEXT("AlpinRacerVisual"));
+    auto* Mesh=NewObject<UPoseableMeshComponent>(Owner,OverrideRider?NAME_None:FName(TEXT("AlpinRacerVisual")));
     Mesh->SetSkinnedAssetAndUpdate(Asset);
+    if(!RacingMode::Legacy())SetRaceSkin(Mesh);
     Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Mesh->SetGenerateOverlapEvents(false);
     Mesh->SetCanEverAffectNavigation(false);
@@ -139,7 +185,8 @@ UPoseableMeshComponent* CreateRacerVisual(AActor* Owner,FAlpinMotionBank& Clips)
     return Mesh;
 }
 
-bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clips,const alpin::State& S){
+bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clips,const alpin::State& S,
+                       const alpin::Expression& Face,double ResultSeconds){
     if(!IsValid(Mesh) || Clips.Num()!=UE_ARRAY_COUNT(ClipNames))return false;
     auto& Bones=Mesh->BoneSpaceTransforms;
     if(Bones.Num()!=Clips[0][0].Num())return false;
@@ -193,6 +240,12 @@ bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clip
         if(S.impact>.22)Layer(6,.5-.4*S.impact,alpin::clamp((S.impact-.22)*4.,0.,1.));
         Layer(7,1.-alpin::clamp(S.impact*2.,0.,.55),alpin::clamp(S.impact*4.,0.,1.)*alpin::clamp((.47-S.impact)*4.,0.,1.));
     }
+    // Ease out of the tuck on the result screen. The hands would otherwise
+    // cover the mouth. The recorded finish pose and replay stay untouched.
+    if(!RacingMode::Legacy() && S.done && ResultSeconds>0.)
+        Layer(0,-1.,alpin::face::smooth(ResultSeconds/.42));
+    const FVector JawDelta=RacingMode::Legacy()?FVector::ZeroVector:
+        ApplyExpression(Mesh,Face);
     Mesh->MarkRefreshTransformDirty();
     Mesh->RefreshBoneTransforms();
 
@@ -272,6 +325,10 @@ bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clip
     const double Ankle=3.7+(IsOriginalRig(Mesh)?11.+4.4*Bank-6.*Bank*Bank:10.+std::abs(S.steer));
     const FVector Origin=Contact+Base.GetUpVector()*Ankle-Rotation.RotateVector(Boots);
     Mesh->SetWorldLocationAndRotation(Origin,Rotation,false,nullptr,ETeleportType::TeleportPhysics);
+    if(!JawDelta.IsZero()){
+        const FTransform Head=Mesh->GetSocketTransform(TEXT("hls_1_c"));
+        Mesh->SetCustomPrimitiveDataVector3(0,Head.TransformVectorNoScale(JawDelta));
+    }
     return true;
 }
 

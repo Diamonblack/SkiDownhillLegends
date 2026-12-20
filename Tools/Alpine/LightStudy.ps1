@@ -2,6 +2,8 @@ param(
     [string]$EngineRoot='E:\Epic Games\UE_5.9',
     [ValidateRange(1,101)][int]$Frames=1,
     [switch]$Benchmark,
+    [switch]$ForestStudy,
+    [switch]$ForestBaseline,
     [switch]$Control,
     [switch]$Before
 )
@@ -11,17 +13,23 @@ $root=(Resolve-Path "$PSScriptRoot\..\..").Path
 $focus=Get-Content -Raw -LiteralPath "$root\Config\Rennfokus.json" | ConvertFrom-Json
 $key=$focus.course
 if($focus.mode -ne 'Modern' -or $key -notmatch '^[A-Za-z0-9]+$'){throw 'Invalid Modern course'}
-$shots=@(Get-Content -LiteralPath "$PSScriptRoot\$key.shots" | Where-Object {$_ -match '^\s*\d'})
+if($ForestBaseline){$ForestStudy=$true}
+if($ForestStudy -and ($Control -or $Before -or $key -ne 'Stelvio')){throw 'Forest comparison requires Modern Stelvio and regular lighting and ice.'}
+$list=if($ForestStudy){"$key-Forest.shots"}else{"$key.shots"}
+$shots=@(Get-Content -LiteralPath "$PSScriptRoot\$list" | Where-Object {$_ -match '^\s*\d'})
 if(!$shots.Count){throw "No camera positions for $key"}
 $folder="$root\Saved\LightStudy\$key"
 if($Before -and $Control){throw 'Use either -Before (lighting) or -Control (ice and forest).'}
 $tag=if($Before){'Before'}elseif($Control){'Control'}else{'Winter'}
+if($ForestStudy){$tag=if($ForestBaseline){'Forest-Baseline'}else{'Forest'}}
 if($Benchmark){$tag="Bench-$tag"}
 $result="$folder\$tag-$([guid]::NewGuid().ToString('N').Substring(0,8))"
 New-Item -ItemType Directory -Force -Path $result | Out-Null
 $log="$result\render.log"
 $editor="$EngineRoot\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 $paramsUE="`"$root\AlpinRacing.uproject`" /Engine/Maps/Entry -game -RenderOffscreen -windowed -ResX=1440 -ResY=810 -d3d12 -sm6 -AlpinCapture -AlpinLightStudy -StudyFrames=$Frames -NoSound -unattended -NoSplash -NoLiveCoding -NoP4 -NoAnalytics -Piste=$key -Rider=Classic -RacingMode=Modern -abslog=`"$log`""
+if($ForestStudy){$paramsUE+=' -AlpinForestStudy -Multiprocess -ModelContextProtocolPort=8271 -corelimit=7'}
+if($ForestBaseline){$paramsUE+=' -StelvioForestBaseline'}
 if($Before){$paramsUE+=" -ini:Game:[AlpinScenery.$key]:SunElevation=0"}
 if($Control){$paramsUE+=" -ini:Game:[AlpinScenery.$key]:IcePolish=0,[AlpinScenery.$key]:ForestInfill=0"}
 if($Benchmark){
@@ -34,12 +42,23 @@ if($process.ExitCode -ne 0){throw "Unreal ExitCode $($process.ExitCode), $log"}
 if(Select-String -LiteralPath $log -Pattern 'Failed to compile Material|ALPINE_ICE missing|LogMaterial: Error:' -Quiet){
     throw "Invalid material, $log"
 }
+if($ForestStudy){
+    $bands=if($ForestBaseline){"1 chunks=1"}else{"4 chunks=3"}
+    if(!(Select-String -LiteralPath $log -Pattern "ALPINE_CROWN_BANDS count=$bands\s*$" -Quiet)){
+        throw "Unexpected forest configuration. Rebuild AlpinRacingEditor and check $log"
+    }
+}
 $lit=Select-String -LiteralPath $log -SimpleMatch 'ALPINE_LIGHT ' -Quiet
 if([bool]$lit -eq [bool]$Before){throw "Unexpected light profile, $log"}
 if($Benchmark){
     $lines=@(Select-String -LiteralPath $log -SimpleMatch 'ALPINE_BENCH tick=')
     $chase=@($shots | Where-Object {[double](($_.Trim() -split '\s+')[-1]) -eq 0})
     if(!$lines.Count -or $lines.Count -ne $chase.Count){throw "Incomplete benchmark, $log"}
+    if($ForestStudy){
+        $counts=@(Select-String -LiteralPath $log -SimpleMatch 'ALPINE_WORKLOAD tick=')
+        if($counts.Count -ne $lines.Count){throw "Missing workload counters, $log"}
+        $counts.Line | Set-Content -Encoding ascii "$result/workload.txt"
+    }
     $lines.Line | Set-Content -Encoding ascii "$result/frames.txt"
     Write-Output $result
     return

@@ -3,14 +3,16 @@
 #include "CoreMinimal.h"
 #include "Core/RaceSim.h"
 
+namespace alpin { struct Expression; }
 class AActor;
 class UPoseableMeshComponent;
 using FAlpinMotionBank=TArray<TArray<TArray<FTransform>>>;
 
 // Prefer the revised rider, then the previous AlpinKit athlete if available. The
 // caller should keep its existing procedural racer visible in that case.
-UPoseableMeshComponent* CreateRacerVisual(AActor* Owner,FAlpinMotionBank& Clips);
-bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clips,const alpin::State& State);
+UPoseableMeshComponent* CreateRacerVisual(AActor* Owner,FAlpinMotionBank& Clips,const TCHAR* OverrideRider=nullptr);
+bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clips,const alpin::State& State,
+                       const alpin::Expression& Face,double ResultSeconds);
 
 FName RacerAnkle(const UPoseableMeshComponent* Mesh, bool Right);
 

@@ -2,6 +2,7 @@
 #include "TrainingPilot.h"
 #include "CompetitionChecks.h"
 #include "ReviewChecks.h"
+#include "StelvioChecks.h"
 #include "InputChecks.h"
 #include <fstream>
 #include <iomanip>
@@ -95,6 +96,7 @@ inline void checkLines(std::ostream& rates){
     checkFrameGroups(pressed.inputs,pressed.tape,pressed.finish,&rates,"cut_press");
     checkFrameGroups(analog.inputs,analog.tape,analog.finish,&rates,"analog");
     for(const auto& item:{std::pair{"late",&late},std::pair{"cut",&cut},std::pair{"cut-press",&pressed}}){
+        checkStelvioLine(item.second->tape);
         std::ofstream file(prefix+"-"+item.first+"-sc8.run",std::ios::binary);
         file<<item.second->tape;
         file.close();assert(file);

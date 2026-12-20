@@ -35,7 +35,8 @@ void AAlpinRacer::LoadCup(){
 }
 
 FString AAlpinRacer::EventPath() const{
-    const FString CourseKey=alpin::Practice?FString(UTF8_TO_TCHAR(alpin::Practice->key)):TEXT("Sonnenjoch");
+    const auto Key=alpin::Practice?alpin::competitionKey(*alpin::Practice):std::string("Sonnenjoch");
+    const FString CourseKey=UTF8_TO_TCHAR(Key.c_str());
     return Url+TEXT("/v2/")+CourseKey+(Daily?TEXT("/daily/"):TEXT("/open/"));
 }
 

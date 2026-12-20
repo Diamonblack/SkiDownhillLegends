@@ -49,6 +49,7 @@ Geo/FIS/*.txt
 !/Remaster2027/Classic.zip
 !/Remaster2027/Normals.zip
 !/Remaster2027/Shared.zip
+!/Remaster2027/Skin.zip
 !/Remaster2027/Sport.zip
 !/Remaster2027/Woman.zip
 
@@ -95,12 +96,19 @@ Geo/FIS/*.txt
 /Tools/Alpine/*
 !/Tools/Alpine/LightStudy.ps1
 !/Tools/Alpine/Stelvio.shots
+!/Tools/Alpine/Fahrprobe.ps1
+!/Tools/Alpine/check_stelvio_december.py
+!/Tools/Alpine/compare_audio.py
+!/Tools/Alpine/Stelvio-Forest.shots
+!/Tools/Alpine/StelvioBenchmark.py
 !/Tools/Alpine/build_race_ice.py
+!/Tools/Alpine/build_skin.py
 !/Tools/Alpine/BuildRaceIce.ps1
 !/Tools/Build.cmd
 !/Tools/Pilot.h
 !/Tools/CompetitionChecks.h
 !/Tools/LineChecks.h
+!/Tools/StelvioChecks.h
 !/Tools/ModernChecks.h
 !/Tools/SimTest.cpp
 !/Tools/JumpAudit.cmd
@@ -141,3 +149,9 @@ Geo/FIS/*.txt
 **/Intermediate/
 **/Saved/
 **/Binaries/
+
+# Modern rider editor
+!/Tools/Alpine/build_rider_studio.py
+!/Tools/Alpine/Test-RiderStudio.ps1
+!/Content/Alpine/RiderStudio/
+!/Content/Alpine/RiderStudio/M_Studio*.uasset

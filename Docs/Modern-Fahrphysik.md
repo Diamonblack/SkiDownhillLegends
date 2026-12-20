@@ -2,6 +2,16 @@
 
 [Technikfahrt starten](../Fahrtechnik.cmd) · [Spielertest mit Auswertung](SC8-Spielertest.html) · [Lokaler Bildvergleich](../Saved/SC8Physics/Vergleich.html) · [Forschung und Quellen](Fahrphysik-Forschung.md) · [SC7-Archiv](Modern-Fahrphysik-SC7.md)
 
+## Aktueller Kurs · Stelvio geo2
+
+Die Referenz erreicht nach **111,696 s** das Ziel. Die späte Linie fährt 113,698 s und die direkte Linie mit Drücken 111,443 s. Alle vier Testlinien landen vor dem neuen Tor 28. Die trainierte Torposition bei x 2.122 m ist für Dezember noch unbestätigt. Der Kurs hat eine eigene Kennung für Geister und Ranglisten. Ältere Zeiten sind nicht direkt vergleichbar.
+
+Nach `Tools/PhysicsTest.ps1` liegen die aktuellen [Fahrtechniken](../Saved/Test/Stelvio-geo2-technique-sc8.csv), [Torzeiten](../Saved/Test/Stelvio-geo2-turns-sc8.csv) und [Bildratenprüfungen](../Saved/Test/Stelvio-geo2-fps-sc8.csv) im lokalen Testordner.
+
+## Frühere Messreihe · Stelvio geo1
+
+Die folgenden Messwerte und Torhinweise dokumentieren die frühere Setzung. Die Bedientasten bleiben gültig.
+
 **2,177 Sekunden** gewinnt der Testfahrer durch frühes Einlenken, direktere Tordurchfahrten und vier gezielt gedrückte Kuppen. Beide Vergleichsfahrten passieren alle 40 Tore fehlerfrei. Die Tests verwenden Bormio, Stelvio `geo1`, Sonne und Allroundski 33/33/34. Die [Streckenauswahl](../Config/Rennfokus.json) beruht auf der Referenz vom 7. Februar 2026. Die Dezember-Tore sind unbestätigt.
 
 ## So fährst du den Vergleich

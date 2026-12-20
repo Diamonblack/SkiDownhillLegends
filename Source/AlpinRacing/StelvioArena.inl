@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Core/StelvioVenue.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -51,12 +52,12 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
         TArray<FLinearColor> Colors;
         TArray<int32> Indices;
     };
-    FCrowdMesh CrowdMeshes[2];
+    FCrowdMesh CrowdMeshes[5];
     FRandomStream Wardrobe(33811);
     auto AddSpectator = [&](double X,double D,double BaseZ,double Yaw,FColor Jacket,FColor Scarf,FColor Hat,
-                            double Scale,int32 Pose,bool Seated) {
-        FCrowdMesh& Mesh=CrowdMeshes[D>0.?1:0];
-        const FQuat Facing=FRotator(0.,Yaw+Wardrobe.FRandRange(-23.f,23.f),0.).Quaternion();
+                            double Scale,int32 Pose,bool Seated,int32 Zone=-1) {
+        FCrowdMesh& Mesh=CrowdMeshes[Zone>=0?Zone:(D>0.?1:0)];
+        const FQuat Facing=FRotator(0.,Yaw+(Pose==4?0.:Wardrobe.FRandRange(-23.f,23.f)),0.).Quaternion();
         const FVector Origin(X,Centre(X)+D,BaseZ);
         const double Width=Wardrobe.FRandRange(.88f,1.15f);
         const double Light=Wardrobe.FRandRange(.79f,1.05f);
@@ -132,7 +133,9 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
             const FVector Shoulder=Body+FVector(Side*.201*Width,0.,1.292);
             FVector Elbow,Hand;
             const double Lift=Wardrobe.FRandRange(-.065f,.065f);
-            if(Pose==2||(Pose==1&&Side==1)){
+            if(Pose==4){
+                Elbow=FVector(Side*.26,.16,1.14);Hand=FVector(Side*.18,.42,1.44);
+            }else if(Pose==2||(Pose==1&&Side==1)){
                 Elbow=FVector(Side*.34,.075,1.535+Lift);Hand=FVector(Side*(.32+Lift),.18,1.83+Lift);
             }else if(Pose==3){
                 Elbow=FVector(Side*.28,.14,1.07);Hand=FVector(Side*.055,.335,1.24+Lift);
@@ -153,18 +156,18 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
     FRandomStream Random(28122026);
 
     // Keep both feet beyond the playable corridor and align the lintel with timing.
+    using alpin::stelvio::ArchFoot;
+    using alpin::stelvio::ArchRise;
     const double ArchX=End;
-    const double LeftBase=Terrain(ArchX,Centre(ArchX)-17.65);
-    const double RightBase=Terrain(ArchX,Centre(ArchX)+17.65);
-    const double Crown=FMath::Max(LeftBase,RightBase)+7.4;
+    const double LeftBase=Terrain(ArchX,Centre(ArchX)-ArchFoot);
+    const double RightBase=Terrain(ArchX,Centre(ArchX)+ArchFoot);
+    const double Crown=FMath::Max(LeftBase,RightBase)+ArchRise;
     auto ArchPoint=[&](double D,double Z){return FVector(ArchX*100,(Centre(ArchX)+D)*100,Z*100);};
     for(int Side:{-1,1}){
-        AddBeam(Red,ArchPoint(17.65*Side,(Side<0?LeftBase:RightBase)-.35),
+        AddBeam(Red,ArchPoint(ArchFoot*Side,(Side<0?LeftBase:RightBase)-.35),
             ArchPoint(20.3*Side,Crown),1.0,1.18);
-        for(double H:{.86,1.12})
-            AddBox(Snow,ArchX-.54,Side*(17.65+(H+.35)*.34),Side<0?LeftBase:RightBase,H,.11,1.02,.105);
     }
-    AddBox(Red,ArchX,0,Crown,0.,1.16,41.45,1.65);
+    AddBox(Red,ArchX,0,Crown,0.,1.16,41.65,1.95);
     constexpr int Letters[][5]={{6,5,6,5,6},{7,5,5,5,7},{6,5,6,5,5},{17,27,21,17,17},{7,2,2,2,7},{7,5,5,5,7}};
     for(int Side:{-1,1}){
         auto* Label=NewObject<UTextRenderComponent>(Owner);
@@ -183,7 +186,7 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
     int32 Spectators=0;
     // Separate grandstands occupy narrow side terraces, with fixed terrain anchors.
     for (int Side : {-1,1}) {
-        const double StandX = End + 5.0;
+        const double StandX = End + 36.0;
         const double StandD = Side * 28.0;
         const double StandY = Centre(StandX) + StandD;
         const double StandBase = Terrain(StandX,StandY);
@@ -195,7 +198,7 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
             // Crowd rows face the finish. Feet, legs, torso, and head share each tread's base.
             for (int Seat=0; Seat<48; ++Seat) {
                 if(Seat%16==0||Random.FRand()<.09f)continue;
-                const double X = End - 15.0 + Seat * .84 + Random.FRandRange(-.09f,.09f);
+                const double X = StandX - 20.0 + Seat * .84 + Random.FRandRange(-.09f,.09f);
                 const double CrowdD = D + Side * Random.FRandRange(-.08f,.18f);
                 const double Z = StandBase + Elevation + .65;
                 const FColor Jacket = Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)];
@@ -208,22 +211,6 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
                 ++Spectators;
             }
         }
-        // Independent camera tower on its own level pad beside each stand.
-        const double TowerX = End - 20.0;
-        const double TowerD = Side * 36.0;
-        const double TowerBase = Terrain(TowerX,Centre(TowerX)+TowerD);
-        for(int A:{-1,1})for(int B:{-1,1})
-            AddBox(Steel,TowerX+A*1.05,TowerD+B*1.05,TowerBase,3.8,.14,.14,10.6);
-        for(int Level=1;Level<=4;++Level){
-            for(int S:{-1,1}){
-                AddBox(Steel,TowerX+S*1.05,TowerD,TowerBase,Level*2.,.09,2.2,.11);
-                AddBox(Steel,TowerX,TowerD+S*1.05,TowerBase,Level*2.,2.2,.09,.11);
-            }
-        }
-        AddBox(Steel,TowerX,TowerD,TowerBase,9.1,3.1,3.1,.3);
-        AddBox(Blue,TowerX,TowerD,TowerBase,9.7,2.75,2.75,.9);
-        AddBox(Pants,TowerX,TowerD,TowerBase,10.5,1.5,.9,.8);
-        AddBox(Lens,TowerX-.9,TowerD,TowerBase,10.5,.46,.54,.52);
     }
 
     // Sparse spectator knots follow the safety net beyond the finish approaches.
@@ -236,6 +223,7 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
             for(int Person=0;Person<GroupSize;++Person){
                 const double X=KnotX+Random.FRandRange(-1.4f,1.4f);
                 const double D=Side*(20.0+Random.FRandRange(0.0f,2.7f));
+                if(Side>0 && alpin::stelvio::nearFinishSign(End-X))continue;
                 const double Y=Centre(X)+D;
                 const double Base=Terrain(X,Y);
                 const FColor Jacket=Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)];
@@ -254,7 +242,7 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
             const double RowX=End+30.0+Row*1.35;
             for (int Seat=0; Seat<9; ++Seat) {
                 const double X=RowX+Random.FRandRange(-.48f,.48f);
-                const double D=Side*(20.3+Seat*1.02+Random.FRandRange(-.25f,.25f));
+                const double D=Side*(20.85+Seat*.72+Random.FRandRange(-.25f,.25f));
                 const double Y=Centre(X)+D;
                 const double Base=Terrain(X,Y);
                 const FColor Jacket=Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)];
@@ -264,6 +252,64 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
                     Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)],
                     Random.FRandRange(.9f,1.05f),Random.RandRange(0,3),false);
             }
+        }
+    }
+
+    // Operators share the tripod positions and deck elevation with the fixtures.
+    for(const auto& Site:alpin::stelvio::CameraDecks){
+        const double X=End+Site.station,Side=Site.offset>0.?1.:-1.;
+        const double Base=Terrain(X,Centre(X)+Site.offset);
+        const double D=Centre(X)+Site.offset+.60*Side-Centre(X+.80);
+        AddSpectator(X+.80,D,Base+6.12,Side>0.?126.87:53.13,Steel,Blue,Pants,1.03,4,false);
+    }
+    // Place small groups on the banks, separate from the two finish crowd meshes
+    // so distant course workers can be culled without drawing the grandstands.
+    auto Bank=[&](int Zone,double X0,double Offset,int Count){
+        for(int J=0;J<Count;++J){
+            const double X=X0+.91*J+Random.FRandRange(-.13f,.13f);
+            const double D=Offset+Random.FRandRange(-.38f,.38f);
+            const FColor Coat=J%5==0?FColor(218,179,35):Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)];
+            AddSpectator(X,D,Terrain(X,Centre(X)+D),D>0.?180.:0.,Coat,Steel,Jackets[J%UE_ARRAY_COUNT(Jackets)],
+                Random.FRandRange(.92f,1.06f),J%4,false,Zone);
+            ++Spectators;
+        }
+    };
+    Bank(2,702.,-23.,7); Bank(2,731.,-22.,6);
+    Bank(3,1919.,-21.8,8); Bank(3,1945.,-22.,5);
+    Bank(4,2732.,22.,8); Bank(4,2748.,22.,6);
+    for(double Gap:{115.,83.,55.,27.,14.})Bank(0,End-Gap,-24.4,8);
+    Bank(1,End-58.,23.5,12); Bank(1,End-22.,23.3,11);
+    Bank(0,End+1.,-23.7,12); Bank(1,End+3.,23.7,12);
+    // Curving blue finish guides fan out to either side of the open apron.
+    for(int Side:{-1,1})for(int I=0;I<16;++I){
+        auto Mark=[&](int Sample){
+            const double T=Sample/16.,X=End+3.*Sample;
+            const double Y=Centre(X)+Side*(8.4+4.4*T*T*(3.-2.*T));
+            return FVector(X,Y,Terrain(X,Y)+.018)*100.;
+        };
+        AddBeam(FColor(56,126,164),Mark(I),Mark(I+1),.18,.012);
+    }
+    // Low contrast transverse bands make the long stopping zone legible from the rider camera.
+    for(int Band=0;Band<7;++Band){
+        const double X=End+18.0+Band*9.0;
+        const double HalfWidth=FMath::Max(5.2,12.0-Band*.83);
+        const double Base=Terrain(X,Centre(X));
+        const double SideShift=Band%2?7.:-7.;
+        AddBox(FColor(205,219,229),X,SideShift,Base+.015,
+            0.,.09,HalfWidth*.69,.012,Band%2?5.:-4.);
+    }
+    // Widely spaced spectators continue on both banks, behind the new corridor rails.
+    for(int Side:{-1,1})for(int GroupIndex=0;GroupIndex<7;++GroupIndex){
+        const double X=End+12.0+GroupIndex*11.0+Random.FRandRange(-1.5f,1.5f);
+        for(int Person=0;Person<3;++Person){
+            const double D=Side*(22.0+Person*1.35+Random.FRandRange(-.3f,.3f));
+            const double Y=Centre(X)+D,Base=Terrain(X,Y);
+            const FColor Jacket=Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)];
+            AddSpectator(X+Person*.55,D,Base,Side>0?180.0:0.0,Jacket,
+                Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)],
+                Jackets[Random.RandRange(0,UE_ARRAY_COUNT(Jackets)-1)],
+                Random.FRandRange(.88f,1.03f),Random.RandRange(0,3),false);
+            ++Spectators;
         }
     }
 
@@ -278,7 +324,7 @@ inline void Build(AActor* Owner,double End,const FTerrain& Terrain,const FCentre
     }
     // Scoreboard sits beyond the finish and to one side, outside the race sightline.
     const double BoardX = End + 50.0;
-    const double BoardD = -34.0;
+    const double BoardD = -42.0;
     const double BoardBase = Terrain(BoardX,Centre(BoardX)+BoardD);
     for(int S:{-1,1})AddBox(Steel,BoardX,BoardD+S*3.2,BoardBase,2.5,.36,.36,7.);
     AddBox(Pants,BoardX,BoardD,BoardBase,6.,.7,12.,5.6);

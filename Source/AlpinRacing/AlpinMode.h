@@ -10,6 +10,7 @@
 struct FAlpinOriginalWorld;
 class UCameraComponent;
 class UInstancedStaticMeshComponent;
+class UStelvioChairliftComponent;
 class UPointLightComponent;
 class UStaticMeshComponent;
 class UPoseableMeshComponent;
@@ -32,6 +33,7 @@ class ALPINRACING_API AAlpinHUD : public AHUD {
     GENERATED_BODY()
 public:
     virtual void DrawHUD() override;
+    void DrawStudio(const struct FRiderStudio& Studio);
     void DrawBroadcast(const class AAlpinRacer& Racer,const FString& Venue);
     void DrawModernBroadcast(const class AAlpinRacer& Racer,const FString& Venue);
 };
@@ -51,7 +53,8 @@ private:
     alpin::MotionDriver Driver{};
     double Carry=0,Countdown=0;
     double LastRaceFrame=0;
-    int32 ReplayFrame=0;
+    double ResultSeconds=0;
+    int32 ReplayFrame=0,RunoutFrame=0;
     bool ShowGhost=true,Daily=true,BoardVisible=false,NearCam=false,HasRecord=false;
     FString Url,Alias,Message,Board,CupToken,CupTicket,CupGhostName;
     int32 MarkedBytes=0,PendingMarks=0;
@@ -118,6 +121,7 @@ private:
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WindMats;
     TArray<TArray<TArray<FTransform>>> Motions;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> CourseSurface;
+    UPROPERTY(Transient) TArray<TObjectPtr<UStelvioChairliftComponent>> StelvioChairLines;
     bool WinterSun=false;
     UPROPERTY() TArray<TObjectPtr<UStaticMesh>> CourseTrees;
     int32 SurfaceWeather=-1;
@@ -132,6 +136,17 @@ private:
     bool StartLegacyDriver();
     bool CaptureLegacyFall(const alpin::State& State);
     void UpdateSC16World(float DeltaSeconds);
+    TSharedPtr<struct FRiderStudio> Studio;
+    UPROPERTY(Transient) TObjectPtr<UPointLightComponent> StudioLight;
+    void BindRiderEffects();
+    void PrepareStudio();
+    bool EditRider(APlayerController* PC);
+    bool StudioControls(TFunctionRef<bool(FKey)> Hit,float Spin);
+    void PreviewRider();
+    bool ApplyOutfit();
+#if !UE_BUILD_SHIPPING
+    bool TestStudio(const FString& ReferencePath);
+#endif
     void BuildRacers();
     void PlaceRacer(int32 Index,const alpin::State* Snapshot);
     void UpdateRiderFX(const alpin::State& S,const std::vector<alpin::State>* History,int32 HistoryIndex);
