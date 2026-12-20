@@ -16,7 +16,15 @@
   <a href="https://github.com/Diamonblack/SkiDownhillLegends/issues/new">Share your time</a>
 </p>
 
-**Windows x64 preview · 319 MB** · Extract the entire ZIP and run **Ski Downhill Legends.exe**. Click **Abfahrt starten**, then press **Enter** at the gate. The unsigned preview uses a simple procedural skier. The Remaster riders shown in the gameplay screenshots are exclusive to the source build. [Release notes and checksum](https://github.com/Diamonblack/SkiDownhillLegends/releases/tag/v0.1.0-preview.1)
+**Windows x64 preview · 319 MB** · Extract the entire ZIP and run **Ski Downhill Legends.exe**. The unsigned preview uses a simple procedural skier. The Remaster riders shown in the gameplay screenshots are exclusive to the source build. [Release notes and checksum](https://github.com/Diamonblack/SkiDownhillLegends/releases/tag/v0.1.0-preview.1)
+
+**In the Windows menu**
+
+1. Use **Tab** / **Shift+Tab** or **↓** / **↑** to move the white outline. Press **Enter** on the course name to open the [course picker](screenshots/courses.png). Choose with **↑** / **↓** and confirm with **Enter**.
+2. On **Wetter** (weather), use **←** / **→** to change the setting directly. **F1** opens the controls from the main menu. **Esc** closes the open panel or exits from the main menu. **F11** maximizes or restores the window.
+3. Focus **Abfahrt starten** (start race) and press **Enter** to launch the game.
+
+**On the piste** · Press **Enter** again at the gate to start your run. Steer with **A** / **D**. [All race and replay controls](#controls)
 
 ![Classic racer number 1 carving below the red gondolas on Sonnenjoch](screenshots/sonnenjoch.png)
 
@@ -63,7 +71,7 @@ $engine = 'C:\Program Files\Epic Games\UE_5.9'
 .\Build-Unreal.ps1 -EngineRoot $engine -RacingMode Modern -Piste Sonnenjoch -Procedural -Run
 ```
 
-**Windows race menu** · With the same prerequisites, run `.\Launcher\Build.ps1` in PowerShell and double-click **Ski Downhill Legends.exe** in the project folder. Use **F1** for controls and **F11** for fullscreen. If Unreal is installed in a custom folder, set the environment variable `UE_5_9_ROOT` to that folder before launching. The menu is in German.
+**Windows race menu** · With the same prerequisites, run `.\Launcher\Build.ps1` in PowerShell and double-click **Ski Downhill Legends.exe** in the project folder. If Unreal is installed in a custom folder, set the environment variable `UE_5_9_ROOT` to that folder before launching. The menu is in German.
 
 **Choose your racer** &nbsp; · &nbsp; Classic starts with bib **1** by default. Add `-Rider Sport` or `-Rider Woman` to the launch command to switch racers.
 
@@ -119,11 +127,19 @@ The Unreal project and module are named `AlpinRacing`. Imported tracks, the rest
 
 Schaffst du die **20 Tore am Sonnenjoch in weniger als 1:11,195**? Das ist die Zeit unseres Trainingsfahrers mit den Standardeinstellungen.
 
-- **Direkt spielen** &nbsp; [Windows-ZIP herunterladen](https://github.com/Diamonblack/SkiDownhillLegends/releases/download/v0.1.0-preview.1/SkiDownhillLegends-Windows-x64.zip), komplett entpacken und **Ski Downhill Legends.exe** öffnen. **Abfahrt starten** wählen und am Start **Enter** drücken. Die Vorschau enthält einen einfachen Fahrer.
+**Direkt spielen** · [Windows-ZIP herunterladen](https://github.com/Diamonblack/SkiDownhillLegends/releases/download/v0.1.0-preview.1/SkiDownhillLegends-Windows-x64.zip), komplett entpacken und **Ski Downhill Legends.exe** öffnen. Die Vorschau enthält einen einfachen Fahrer.
+
+**Im Windows-Menü**
+
+1. Mit **Tab** / **Umschalt+Tab** oder **↓** / **↑** verschiebst du den weißen Rahmen. Drücke auf dem Streckennamen **Enter**, um die [Streckenauswahl](screenshots/courses.png) zu öffnen. Wähle mit **↑** / **↓** und bestätige mit **Enter**.
+2. Auf **Wetter** wechselst du mit **←** / **→** direkt die Einstellung. **F1** öffnet im Hauptmenü die Steuerung. **Esc** schließt die offene Ansicht oder beendet im Hauptmenü den Launcher. **F11** wechselt zwischen maximiertem Fenster und normaler Fenstergröße.
+3. Wähle **Abfahrt starten** und drücke **Enter**, um das Spiel zu öffnen.
+
+**Auf der Piste** · Drücke am Starttor erneut **Enter**. Lenke mit **A/D**, geh mit **W** in die Hocke und bremse mit **S**. Mit **V** siehst du deinen Lauf noch einmal. Wechsle mit **C** die Kamera und prüfe mit **Y** in Zeitlupe, wo du Tempo verloren hast.
+
 - **Selbst kompilieren** &nbsp; [Anleitung für Windows](#race-from-source). Du brauchst Unreal Engine 5.9 und Visual Studio mit der Workload „Spieleentwicklung mit C++“.
 - **Fahrer wählen** &nbsp; Das Skript entpackt die benötigten Dateien automatisch. Du startest mit Classic (Startnummer 1). Für die anderen Modelle ergänze den Befehl um `-Rider Sport` oder `-Rider Woman`.
 - **Rennübertragung** &nbsp; Mit **H** wechselst du zur TV-Ansicht und mit **F8** zwischen klassischer Einblendung und detaillierter Analyse. Beim Zeitvergleich bedeutet Grün Vorsprung und Rot Rückstand.
-- **Fahren** &nbsp; Starte mit **Enter**, steuere mit **A/D**, geh mit **W** in die Hocke und bremse mit **S**. Mit **V** siehst du deinen Lauf noch einmal. Wechsle mit **C** die Kamera und prüfe mit **Y** in Zeitlupe, wo du Tempo verloren hast.
 
 ---
 
