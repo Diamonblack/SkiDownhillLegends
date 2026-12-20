@@ -329,7 +329,8 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
                     Canopy.P.Add(Base+FVector(0,0,Peak));
                     Canopy.N.Add(FVector::UpVector);
                     const float Frost=DetailEnabled?.021f:(Tiers>1?.37f:.14f);
-                    Canopy.C.Emplace(Frost*Light,(Frost+.066f)*Light,(Frost+.07f)*Light);
+                    if(DetailEnabled)Canopy.C.Emplace(Frost*Light,(Frost+.008f)*Light,(Frost+.005f)*Light);
+                    else Canopy.C.Emplace(Frost*Light,(Frost+.066f)*Light,(Frost+.07f)*Light);
                     for(int J2=0;J2<Sides;++J2)Canopy.I.Append({B+J2,B+Sides,B+(J2+1)%Sides});
                 }
                 ++Crowns;

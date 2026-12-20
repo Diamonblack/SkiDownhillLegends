@@ -30,34 +30,34 @@ inline void Plant(AActor* Owner,const TArray<FTransform>& Points,int32 Seed,bool
             Groups.Add(FGroup{Tree,INDEX_NONE,{}});
     const int32 FirstFir=Groups.Num();
     if(auto* Fir=LoadObject<UStaticMesh>(nullptr,
-        TEXT("/Game/Alpine/FirTree01/StaticMeshes/fir_tree_01_c_LOD0.fir_tree_01_c_LOD0"),nullptr,LOAD_NoWarn))
+        TEXT("/Game/Alpine/ValleyFir/SM_ValleyFir.SM_ValleyFir"),nullptr,LOAD_NoWarn))
         Groups.Add(FGroup{Fir,INDEX_NONE,{}});
     const int32 FirGroup=Groups.Num()>FirstFir?FirstFir:INDEX_NONE;
     if(!Groups.Num())return;
     FRandomStream Rand(Seed+(Middle?99:41));
-    int32 Cleared=0,Remastered=0;
+    int32 Cleared=0,Remastered=0,Firs=0;
     for(const auto& P:Points){
         const FVector Base=P.GetLocation();
         const double X=Base.X*.01,Y=Base.Y*.01;
         const double D=std::abs(Y-alpin::center(X));
         const double Patch=FMath::PerlinNoise2D(FVector2D(X*.019,Y*.018));
-        const double PineRatio=Middle?.63:(D<38.?.09:.31);
-        const bool ChooseFir=FirGroup!=INDEX_NONE&&
-            Rand.FRand()<(Middle?.22:(D>130.?.16:.035));
-        const bool Remaster=!ChooseFir&&(FirstPine==0||(Groups.Num()>FirstPine&&Rand.FRand()<PineRatio));
+        const double PineRatio=Middle?.24:(D<38.?.015:.055);
+        const bool ChooseFir=FirGroup!=INDEX_NONE&&(FirstFir==0||
+            Rand.FRand()<(Middle?.065:(D>130.?.075:.11)));
+        const bool Remaster=!ChooseFir&&FirstFir>FirstPine&&(FirstPine==0||Rand.FRand()<PineRatio);
         int32 I;
         if(ChooseFir){
             I=FirGroup;
+            ++Firs;
         }else if(Remaster){
-            I=Rand.RandRange(FirstPine,Groups.Num()-1);
-            if(FirGroup!=INDEX_NONE&&I==FirGroup)I=FirstPine;
+            I=Rand.RandRange(FirstPine,FirstFir-1);
             ++Remastered;
         }else{
             // Use the higher-detail needles by the skier. Snow cover varies in
             // patches, with a higher chance of exposed branches lower down.
             I=Rand.RandRange(0,FirstPine-1);
             if(FirstPine==4){
-                const double Thaw=.39+.28*FMath::Clamp(X/alpin::Finish,0.,1.)+.48*Patch;
+                const double Thaw=.78+.15*FMath::Clamp(X/alpin::Finish,0.,1.)+.38*Patch;
                 I=(Rand.FRand()<.73f?0:2)+(Rand.FRand()<Thaw?1:0);
             }
             if(Groups[I].ClearSlot!=INDEX_NONE)++Cleared;
@@ -86,7 +86,7 @@ inline void Plant(AActor* Owner,const TArray<FTransform>& Points,int32 Seed,bool
         ISM->AddInstances(Group.Instances,false,true,false);
         ++Used;
     }
-    UE_LOG(LogTemp,Display,TEXT("ALPINE_FOREST band=%s trees=%d batches=%d remaster=%d clear=%d"),
-        Middle?TEXT("middle"):TEXT("near"),Points.Num(),Used,Remastered,Cleared);
+    UE_LOG(LogTemp,Display,TEXT("ALPINE_FOREST band=%s trees=%d batches=%d remaster=%d clear=%d fir=%d"),
+        Middle?TEXT("middle"):TEXT("near"),Points.Num(),Used,Remastered,Cleared,Firs);
 }
 }
