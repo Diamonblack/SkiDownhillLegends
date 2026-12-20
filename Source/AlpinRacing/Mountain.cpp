@@ -404,7 +404,13 @@ void AAlpinRacer::BuildMountain(){
     const bool Profiled=alpin::isStelvio()&&Winter;
     auto* Banked=Profiled&&UsePiste2027?LoadObject<UMaterialInterface>(nullptr,
         TEXT("/Game/Alpine/FreeKit/M_BankedRace.M_BankedRace"),nullptr,LOAD_NoWarn):nullptr;
-    if(Banked)Race2027Base=Banked;
+    UMaterialInterface* Polished=nullptr;
+    if(Banked&&Landscape.IcePolish()>0.f){
+        Polished=LoadObject<UMaterialInterface>(nullptr,
+            TEXT("/Game/Alpine/FreeKit/M_PolishedRace.M_PolishedRace"),nullptr,LOAD_NoWarn);
+        if(!Polished)UE_LOG(LogTemp,Warning,TEXT("ALPINE_ICE missing polished material, using BankedRace"));
+    }
+    if(Banked)Race2027Base=Polished?Polished:Banked;
     if(UsePiste2027){
         auto* RaceMID=UMaterialInstanceDynamic::Create(Race2027Base,this);
         if(RaceMID){
@@ -423,7 +429,8 @@ void AAlpinRacer::BuildMountain(){
             if(Banked){
                 CourseSurface=RaceMID;
                 RaceMID->SetScalarParameterValue(TEXT("BlueDyeIntensity"),1.58f);
-                UE_LOG(LogTemp,Display,TEXT("ALPINE_RACE material=BankedRace"));
+                if(Polished)RaceMID->SetScalarParameterValue(TEXT("IcePolish"),Landscape.IcePolish());
+                UE_LOG(LogTemp,Display,TEXT("ALPINE_RACE material=%s"),Polished?TEXT("PolishedRace"):TEXT("BankedRace"));
             }
         }else Race=Race2027Base;
         Rough=Rough2027;
@@ -892,7 +899,8 @@ void AAlpinRacer::BuildMountain(){
         TArray<FTransform> NearTrees;
         NearTrees.Reserve(LargeCount);
         for(const auto& Group:Transforms)NearTrees.Append(Group);
-        AlpineForest::Plant(this,NearTrees,Landscape.ForestSeed(),false);
+        Landscape.FillForest(NearTrees);
+        AlpineForest::Plant(this,NearTrees,Landscape.ForestSeed(),false,Landscape.ForestInfill());
     }else for(int32 K=0;K<Forest.Num();++K)Forest[K]->AddInstances(Transforms[K],false,true,false);
     for(int32 K=0;K<RockISMs.Num();++K)RockISMs[K]->AddInstances(RockTransforms[K],false,true,false);
     GateWings.Reset();

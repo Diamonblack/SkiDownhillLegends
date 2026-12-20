@@ -37,7 +37,8 @@ struct FScenery {
     }
     // A single strip spans 16.8 km. Give shadow culling tight bounds across
     // the valley too. Copy shared edge samples exactly, including their normals.
-    void SendTerrain(AActor* Owner,UMaterialInterface* Material,int32 Stride) const {
+    void SendTerrain(AActor* Owner,UMaterialInterface* Material,const TArray<double>& Columns) const {
+        const int32 Stride=Columns.Num();
         constexpr int32 TileWidth=64;
         TArray<FScenery> Tiles;
         Tiles.SetNum(FMath::DivideAndRoundUp(Stride-1,TileWidth));
@@ -54,14 +55,30 @@ struct FScenery {
                 Tile.C.Append(C.GetData()+K,Width);Tile.UV.Append(UV.GetData()+K,Width);
             }
         }
+        // Extend the receiving-only finish apron past the ±70 m seam. The
+        // coarse peripheral triangles otherwise cast a staircase on the
+        // shallow runout. Preserve every vertex, normal and external shadow.
+        TArray<TArray<int32>> Apron;
+        Apron.SetNum(Tiles.Num());
         // Land.I contains only complete quads, with a hole for the racing mesh.
         for(int32 Q=0;Q<I.Num();Q+=6){
             const int32 Row=I[Q]/Stride,Col=I[Q]%Stride,T=Col/TileWidth;
             const int32 Width=FMath::Min(TileWidth+1,Stride-T*TileWidth);
             const int32 K=Row*Width+Col%TileWidth;
-            Tiles[T].I.Append({K,K+1,K+Width,K+1,K+Width+1,K+Width});
+            const double X=P[I[Q]].X*.01;
+            const bool Flat=X>=alpin::Finish-290.&&X<alpin::Finish+120.&&
+                FMath::Abs(Columns[Col]+Columns[Col+1])<2.*145.;
+            auto& Indices=Flat?Apron[T]:Tiles[T].I;
+            Indices.Append({K,K+1,K+Width,K+1,K+Width+1,K+Width});
         }
-        for(auto& Tile:Tiles)Tile.Send(Owner,Material,true,true);
+        for(int32 T=0;T<Tiles.Num();++T){
+            auto& Tile=Tiles[T];
+            Tile.Send(Owner,Material,true,true);
+            if(!Apron[T].IsEmpty()){
+                Tile.I=MoveTemp(Apron[T]);
+                Tile.Send(Owner,Material,false);
+            }
+        }
     }
     void Face(FVector A,FVector B,FVector D,FVector E,FColor Color){
         const int32 K=P.Num();
@@ -95,6 +112,13 @@ bool FAlpineRegion::Load(const FString& Key,double Runout){
        !GConfig->GetFloat(*Section,TEXT("SunRayYaw"),SunRayYaw,GGameIni)||
        !FMath::IsFinite(SunRayYaw)||!(SunElevation>0.f&&SunElevation<=90.f))SunElevation=0.f;
     DetailEnabled=GConfig&&GConfig->GetInt(*Section,TEXT("DetailSeed"),DetailSeed,GGameIni);
+    auto Fraction=[&](const TCHAR* Name){
+        float Value=0.f;
+        if(!DetailEnabled||!GConfig->GetFloat(*Section,Name,Value,GGameIni)||!FMath::IsFinite(Value))return 0.f;
+        return FMath::Clamp(Value,0.f,1.f);
+    };
+    Infill=Fraction(TEXT("ForestInfill"));
+    Polish=Fraction(TEXT("IcePolish"));
     HasLodge=DetailEnabled&&GConfig->GetFloat(*Section,TEXT("LodgeStation"),LodgeStation,GGameIni)
         &&GConfig->GetFloat(*Section,TEXT("LodgeOffset"),LodgeOffset,GGameIni);
     TArray<uint8> Bytes;
@@ -178,6 +202,53 @@ double FAlpineRegion::Density(double X,double Y) const {
     return FMath::Clamp(1.38*Land.Woods+.36*Gap-.08,0.,1.)*(1.-Land.Town);
 }
 
+// Fill gaps between the trackside trees and the mapped forest. The extra
+// layer has its own stream so it never moves gates, saplings or existing trees.
+void FAlpineRegion::FillForest(TArray<FTransform>& Instances) const {
+    if(!Detailed()||Infill<=0.f)return;
+    constexpr double Radius=3.6;
+    auto Cell=[](const FVector2D& P){
+        return FIntPoint(FMath::FloorToInt(P.X/Radius),FMath::FloorToInt(P.Y/Radius));
+    };
+    TMultiMap<FIntPoint,FVector2D> Roots;
+    for(const FTransform& Tree:Instances){
+        const FVector2D P=FVector2D(Tree.GetLocation())*.01;
+        Roots.Add(Cell(P),P);
+    }
+    auto IsFree=[&](const FVector2D& P){
+        const FIntPoint C=Cell(P);
+        for(int I=-1;I<=1;++I)for(int J=-1;J<=1;++J)
+            for(auto It=Roots.CreateConstKeyIterator(C+FIntPoint(I,J));It;++It)
+                if((It.Value()-P).SizeSquared()<Radius*Radius)return false;
+        return true;
+    };
+    const int32 Before=Instances.Num();
+    FRandomStream Stream(DetailSeed^0x2a31b);
+    for(int Side:{-1,1})for(double Row=12.;Row<alpin::Finish-85.;Row+=6.8){
+        for(double Col=25.;Col<126.;Col+=7.3){
+            const double X=Row+Stream.FRandRange(-2.8f,2.8f);
+            const double D=Side*(Col+Stream.FRandRange(-2.7f,2.7f));
+            const double Y=alpin::center(X)+D;
+            // Keep the lift cut, finishing stadium and cultivated ground open.
+            if(std::abs(D-37.5)<9.||X>alpin::Finish-90.)continue;
+            const auto Ground=Sample(X,Y);
+            if(Ground.Town>.14||Ground.Woods<.045)continue;
+            const double Clump=FMath::PerlinNoise2D(FVector2D(X*.027,Y*.036));
+            const double Probability=Infill*Fade(.04,.64,Ground.Woods+.24*Clump);
+            const FVector2D P(X,Y);
+            if(Stream.FRand()>=Probability||!IsFree(P))continue;
+            const double Z=Height(X,Y);
+            const double Rise=Height(X,Y+2.)-Height(X,Y-2.);
+            if(std::abs(Rise)>3.6)continue;
+            Roots.Add(Cell(P),P);
+            const double Size=Stream.FRandRange(.68f,1.18f);
+            Instances.Emplace(FRotator(0.,Stream.FRandRange(0.f,360.f),0.),
+                FVector(X,Y,Z-.52)*100.,FVector(Size));
+        }
+    }
+    UE_LOG(LogTemp,Display,TEXT("ALPINE_INFILL added=%d total=%d"),Instances.Num()-Before,Instances.Num());
+}
+
 FVector FAlpineRegion::Seam(double X,int Side) const {
     // The outermost half-metre strip must coincide with the ten-metre triangles.
     const double A=10.*std::floor(X*.1);
@@ -241,7 +312,7 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
                     const double Bare=Fade(.035,.205,Slope+.073*(Ridged-.5)+.035*Scatter);
                     const double Exposure=FMath::Clamp(.21+.48*Bare+.30*(1.-Snowline)+.12*(Geology-.5),0.,1.);
                     const double RockPatch=Border*FMath::Clamp(Exposure*(.66+.34*Ridged),0.,1.);
-                    const double Wood=Border*Fade(.035,.70,Data.Woods)*(.96+.04*Scatter);
+                    const double Wood=Border*Fade(.035,.70-.19*Infill,Data.Woods)*(.96+.04*Scatter);
                     const FLinearColor DarkRock(.033f,.038f,.041f),LightRock(.105f,.089f,.072f);
                     const FLinearColor Stone=FMath::Lerp(DarkRock,LightRock,float(Geology));
                     const FLinearColor Snow(.735f,.79f,.855f),Forest(.010f,.018f,.016f);
@@ -314,7 +385,7 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
                 }
                 for(int Tier=0;Tier<Tiers;++Tier){
                     const double F=double(Tier)/Tiers;
-                    const double R=Size*(325.-205.*F);
+                    const double R=Size*(325.-205.*F)*(1.+.23*Infill);
                     const int32 B=Canopy.P.Num();
                     const double Z=(Tier==0?-210.:F*1270.)*Size;
                     const double Peak=(F+(1.-F)*.46+.54/Tiers)*1390.*Size;
@@ -339,7 +410,7 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
         X=Next;
         if(Land.P.Num()>=65*Stride||X==13200){
             Faces+=Land.I.Num()/3;
-            if(HasWinterSun())Land.SendTerrain(Owner,Range,Stride);
+            if(HasWinterSun())Land.SendTerrain(Owner,Range,Columns);
             else Land.Send(Owner,Range,false);
             Land=FScenery();
             Canopy.Send(Owner,Timber,false);
@@ -347,7 +418,7 @@ void FAlpineRegion::Build(AActor* Owner,const TArray<double>& Offsets) const {
         }
     }
 
-    if(WinterForest&&WinterTrees.Num())AlpineForest::Plant(Owner,WinterTrees,DetailSeed,true);
+    if(WinterForest&&WinterTrees.Num())AlpineForest::Plant(Owner,WinterTrees,DetailSeed,true,Infill);
 
     if(DetailEnabled&&Course==TEXT("Stelvio")){
         auto MakeCliffGroup=[&](const TCHAR* Path,int32 CullStart,int32 CullEnd)->UHierarchicalInstancedStaticMeshComponent*{

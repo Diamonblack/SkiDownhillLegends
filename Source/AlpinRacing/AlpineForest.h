@@ -7,7 +7,7 @@
 // Redistribute the existing planting points. The positions, lift clearances
 // and random sequences used for other objects are independent of this palette.
 namespace AlpineForest {
-inline void Plant(AActor* Owner,const TArray<FTransform>& Points,int32 Seed,bool Middle){
+inline void Plant(AActor* Owner,const TArray<FTransform>& Points,int32 Seed,bool Middle,float Infill){
     struct FGroup {
         UStaticMesh* Mesh;
         int32 ClearSlot;
@@ -57,7 +57,7 @@ inline void Plant(AActor* Owner,const TArray<FTransform>& Points,int32 Seed,bool
             // patches, with a higher chance of exposed branches lower down.
             I=Rand.RandRange(0,FirstPine-1);
             if(FirstPine==4){
-                const double Thaw=.78+.15*FMath::Clamp(X/alpin::Finish,0.,1.)+.38*Patch;
+                const double Thaw=.78+.15*FMath::Clamp(X/alpin::Finish,0.,1.)+.38*Patch+.14*Infill;
                 I=(Rand.FRand()<.73f?0:2)+(Rand.FRand()<Thaw?1:0);
             }
             if(Groups[I].ClearSlot!=INDEX_NONE)++Cleared;
@@ -67,7 +67,10 @@ inline void Plant(AActor* Owner,const TArray<FTransform>& Points,int32 Seed,bool
         const double Height=FMath::Max(1.,Bounds.GetSize().Z);
         const double Size=P.GetScale3D().Z;
         const double S=ChooseFir?Size*1450./Height:(Remaster?Size*1420./Height:Size);
-        const double Width=S*Rand.FRandRange(.82f,1.08f);
+        // Keep the narrow silhouettes along the nets and the gondola cut.
+        const double Open=FMath::Clamp((D-24.)/13.,0.,1.)*
+            FMath::Clamp((std::abs(Y-alpin::center(X)-37.5)-8.)/6.,0.,1.);
+        const double Width=S*Rand.FRandRange(.82f,1.08f)*(1.+.21*Infill*Open);
         const FVector Root=Base-FVector(0,0,Bounds.Min.Z*S+(Middle?48.:0.));
         Group.Instances.Emplace(P.GetRotation(),Root,FVector(Width,Width,S));
     }

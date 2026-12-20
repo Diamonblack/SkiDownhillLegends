@@ -18,6 +18,29 @@ class FAlpineLightStudy {
     TArray<FShot> Shots;
     FString Directory;
     int32 Index=0, Frame=0, Half=0;
+    bool Benchmark=false;
+    static constexpr int32 Warmup=80, Samples=240;
+    double Previous=0.;
+    TArray<double> Intervals;
+
+    // Sample complete game-loop intervals without PNG readbacks or file I/O.
+    // Discard the camera cut and warm up in motion before each pass.
+    void Measure(){
+        const double Now=FPlatformTime::Seconds();
+        if(Frame>=Warmup)Intervals.Add((Now-Previous)*1000.);
+        Previous=Now;
+        if(++Frame<Warmup+Samples)return;
+        double Sum=0.;
+        for(double Ms:Intervals)Sum+=Ms;
+        Intervals.Sort();
+        auto Percentile=[&](double Fraction){
+            return Intervals[FMath::CeilToInt(Fraction*Samples)-1];
+        };
+        UE_LOG(LogTemp,Display,TEXT("ALPINE_BENCH tick=%d frames=%d fps=%.2f mean=%.3f p50=%.3f p95=%.3f p99=%.3f max=%.3f"),
+            Shots[Index].Tick,Samples,1000.*Samples/Sum,Sum/Samples,Percentile(.50),Percentile(.95),Percentile(.99),Intervals.Last());
+        Intervals.Reset();
+        ++Index;Frame=0;
+    }
 public:
     explicit FAlpineLightStudy(const std::vector<alpin::State>& Tape){
         const FString Key=UTF8_TO_TCHAR(alpin::Practice->key);
@@ -25,6 +48,7 @@ public:
         const FString Path=FPaths::ProjectDir()/TEXT("Tools/Alpine")/(Key+TEXT(".shots"));
         TArray<FString> Rows;
         FFileHelper::LoadFileToStringArray(Rows,*Path);
+        Benchmark=FParse::Param(FCommandLine::Get(),TEXT("AlpinStudyBenchmark"));
         int32 Count=1;
         FParse::Value(FCommandLine::Get(),TEXT("StudyFrames="),Count);
         Half=FMath::Clamp(Count,1,101)/2;
@@ -39,6 +63,10 @@ public:
                 Shots.Reset();break;
             }
             const int32 Tick=int32(V[0]);
+            if(Benchmark){
+                if(V[7]>0.)continue;
+                if(Tick<Warmup+Samples/2||size_t(Tick+Samples/2)>Tape.size()){Shots.Reset();break;}
+            }
             const auto& A=Tape[Tick];
             const FVector Along(std::cos(A.yaw),std::sin(A.yaw),0.),Right(-Along.Y,Along.X,0.);
             auto Offset=[&](int32 K){return Along*V[K]+Right*V[K+1]+FVector(0,0,V[K+2]);};
@@ -51,10 +79,11 @@ public:
     }
     bool Seek(int32& Tick) const {
         if(!Shots.IsValidIndex(Index))return false;
-        Tick=Shots[Index].Tick+4*(FMath::Max(0,Frame-48)-Half);
+        Tick=Shots[Index].Tick+(Benchmark?Frame-Warmup-Samples/2:4*(FMath::Max(0,Frame-48)-Half));
         return true;
     }
     void Capture(UCameraComponent* Camera,const alpin::State& Skier){
+        if(Benchmark){Measure();return;}
         const auto& S=Shots[Index];
         if(S.Fov>0.f){
             const FVector Aim=FVector(Skier.x,Skier.y,Skier.z)+S.AimOffset;

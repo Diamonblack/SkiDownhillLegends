@@ -12,6 +12,7 @@ class FAlpineRegion {
     double End=0.;
     double RasterLength=0.;
     int32 Altitude=0;
+    float Infill=0.f,Polish=0.f;
     float SunElevation=0.f, SunRayYaw=0.f;
     float LodgeStation=0.f,LodgeOffset=0.f;
     bool HasLodge=false;
@@ -26,6 +27,9 @@ public:
     bool HasWinterSun() const { return Ready()&&SunElevation>0.f; }
     FRotator SunDirection() const { return FRotator(-SunElevation,SunRayYaw,0.); }
     bool Detailed() const { return DetailEnabled&&Ready(); }
+    float ForestInfill() const { return Infill; }
+    float IcePolish() const { return Detailed()?Polish:0.f; }
+    void FillForest(TArray<FTransform>& Instances) const;
     int32 ForestSeed() const { return DetailSeed; }
     double Height(double X,double Y) const;
     double Density(double X,double Y) const;

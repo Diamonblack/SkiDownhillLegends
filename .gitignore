@@ -95,6 +95,8 @@ Geo/FIS/*.txt
 /Tools/Alpine/*
 !/Tools/Alpine/LightStudy.ps1
 !/Tools/Alpine/Stelvio.shots
+!/Tools/Alpine/build_race_ice.py
+!/Tools/Alpine/BuildRaceIce.ps1
 !/Tools/Build.cmd
 !/Tools/Pilot.h
 !/Tools/CompetitionChecks.h
