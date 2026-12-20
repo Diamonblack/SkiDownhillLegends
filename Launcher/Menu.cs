@@ -104,6 +104,7 @@ partial class SkiMenu : Window
         }
         Content=new Viewbox {Child=view};
         options=Find<StackPanel>("Options");
+        Grid.SetIsSharedSizeScope(options,true);
         if(Has(@"Tools\ImportSC16.py") && Has(@"Tools\ImportSC16World.py")) {
             modes.Add("Modern · SC16");
             if(Has(@"Tools\SC16Reference\Run.ps1") && Has(@"Content\LegacySC16\SC16Rider\SC16Rider\SkeletalMeshes\SC16Rider.uasset")
@@ -202,10 +203,19 @@ partial class SkiMenu : Window
         Find<Grid>("Shade").Visibility=Visibility.Collapsed;Find<Grid>("Main").IsEnabled=true;
         if(previous!=null)Btn("Play").Focus();
     }
-    void Option(string left,string right,bool active,Action action) {
+    void Option(string left,string right,bool active,Action action,string region=null) {
         var g=new Grid();
         g.Children.Add(Text(left,18,active?"#FFB578":"#FFF6DF"));
         var t=Text(right,15,"#AFD9F2");t.HorizontalAlignment=HorizontalAlignment.Right;g.Children.Add(t);
+        if(region!=null){
+            g.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto,SharedSizeGroup="CourseTitle"});
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            g.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            var place=Text(region,15,"#C5DEED");
+            place.Margin=new Thickness(14,0,10,0);
+            Grid.SetColumn(place,1);Grid.SetColumn(t,2);
+            g.Children.Add(place);
+        }
         var b=new Button{Content=g,Background=Ink(active?"#284963":"#112F4C"),Height=50,Padding=new Thickness(16,0,16,0),Margin=new Thickness(0,0,0,6)};
         b.Click+=(s,e)=>{action();Refresh();Dismiss();};
         options.Children.Add(b);if(active)b.Focus();
@@ -214,7 +224,7 @@ partial class SkiMenu : Window
         Panel("STRECKE WÄHLEN",Btn("Course"));
         for(int i=0;i<Courses.Length;i++){
             int n=i;var item=Courses[n];
-            Option(item.Title,item.Stats,item==Race,()=>selected[Group]=n);
+            Option(item.Title,item.Stats,item==Race,()=>selected[Group]=n,item.Region);
             if(Courses.Length>10)((Button)options.Children[i]).Height=34;
         }
     }

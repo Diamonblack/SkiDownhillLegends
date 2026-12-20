@@ -17,32 +17,42 @@ partial class SkiMenu
         var png=new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(result));
         using(var stream=File.Create(Path.Combine(Root,@"Saved\Menu",file+".png"))) png.Save(stream);
     }
+    void SelectCourse(string id,bool preview=false) {
+        Btn("Course").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(preview){
+            Preview("Strecken");
+            for(int i=0;i<Courses.Length;i++){
+                var course=Courses[i];
+                var row=(Grid)((Button)options.Children[i]).Content;
+                var labels=row.Children.OfType<TextBlock>().Select(t=>t.Text).ToArray();
+                if(!labels.Contains(course.Title) || !labels.Contains(course.Region) || !labels.Contains(course.Stats))
+                    throw new Exception("Incomplete course row: "+course.Id);
+            }
+        }
+        int index=Array.FindIndex(Courses,c=>c.Id==id);
+        if(index<0)throw new Exception("Missing course: "+id);
+        ((Button)options.Children[index]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(Overlay || Race.Id!=id || !Arguments(false).Contains("-Piste "+id+" "))throw new Exception(id);
+    }
     public void Check(bool smoke) {
         if(Arguments(false)!="-RacingMode Modern -Piste "+Race.Id+" -Rider Classic -Weather Sun -Run")throw new Exception("Default");
         if(smoke)Console.WriteLine(RunBuild(Arguments(false).Replace(" -Run"," -Smoke")));
         Preview("Start");
         if(!ValidAddress(LocalCup)||!ValidAddress("https://cup.example.com")||ValidAddress("http://cup.example.com")||ValidAddress("https://domain.invalid/path"))throw new Exception("Cup URL");
         AccountPanel();Preview("Cup");Dismiss();
-        Btn("Course").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Preview("Strecken");
-        ((Button)options.Children[4]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if(Overlay || Race.Id!="Streif")throw new Exception("Streif");
+        SelectCourse("Streif",preview:true);
         rows[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         ((Button)options.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if(!Arguments(true).EndsWith("-Piste Streif -Rider Sport -Weather Sun -Demo"))throw new Exception("Demo");
         rows[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         ((Button)options.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
-        Btn("Course").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        ((Button)options.Children[Array.FindIndex(Courses,c=>c.Id=="Sonnenjoch")]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-
-        if(Overlay || Race.Id!="Sonnenjoch" || choice[2]!=0 || Btn("Demo").IsEnabled)
+        SelectCourse("Sonnenjoch");
+        if(choice[2]!=0 || Btn("Demo").IsEnabled)
             throw new Exception("Sonnenjoch demo must be disabled in sunny weather");
 
-        Btn("Course").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        ((Button)options.Children[Array.FindIndex(Courses,c=>c.Id=="Saslong")]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-
-        if(Overlay || Race.Id!="Saslong" || choice[2]!=0 || !Btn("Demo").IsEnabled)
+        SelectCourse("Saslong");
+        if(choice[2]!=0 || !Btn("Demo").IsEnabled)
             throw new Exception("Saslong demo must be enabled in sunny weather");
 
         Controls();Preview("Steuerung");Dismiss();
