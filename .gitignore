@@ -27,6 +27,8 @@ Geo/FIS/*.txt
 !/.github/screenshots/
 /.github/screenshots/*
 !/.github/screenshots/*.png
+!/.github/screenshots/stelvio-*.webp
+!/.github/screenshots/stelvio-replay.mp4
 !/Source/
 /Source/**
 !/Source/**/
