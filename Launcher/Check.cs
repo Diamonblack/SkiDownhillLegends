@@ -30,6 +30,21 @@ partial class SkiMenu
         rows[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         ((Button)options.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if(!Arguments(true).EndsWith("-Piste Streif -Rider Sport -Weather Sun -Demo"))throw new Exception("Demo");
+        rows[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ((Button)options.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        Btn("Course").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ((Button)options.Children[Array.FindIndex(Courses,c=>c.Id=="Sonnenjoch")]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        if(Overlay || Race.Id!="Sonnenjoch" || choice[2]!=0 || Btn("Demo").IsEnabled)
+            throw new Exception("Sonnenjoch demo must be disabled in sunny weather");
+
+        Btn("Course").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ((Button)options.Children[Array.FindIndex(Courses,c=>c.Id=="Saslong")]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        if(Overlay || Race.Id!="Saslong" || choice[2]!=0 || !Btn("Demo").IsEnabled)
+            throw new Exception("Saslong demo must be enabled in sunny weather");
+
         Controls();Preview("Steuerung");Dismiss();
         int count=0;
         for(int m=0;m<modes.Count;m++){
