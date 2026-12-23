@@ -2,6 +2,7 @@ param(
     [string]$EngineRoot='E:\Epic Games\UE_5.9',
     [ValidateRange(1,101)][int]$Frames=1,
     [switch]$Benchmark,
+    [switch]$RiderStudy,
     [switch]$ForestStudy,
     [switch]$ForestBaseline,
     [switch]$Control,
@@ -15,10 +16,12 @@ $key=$focus.course
 if($focus.mode -ne 'Modern' -or $key -notmatch '^[A-Za-z0-9]+$'){throw 'Invalid Modern course'}
 if($ForestBaseline){$ForestStudy=$true}
 if($ForestStudy -and ($Control -or $Before -or $key -ne 'Stelvio')){throw 'Forest comparison requires Modern Stelvio and regular lighting and ice.'}
-$list=if($ForestStudy){"$key-Forest.shots"}else{"$key.shots"}
+if($RiderStudy -and ($ForestStudy -or $Benchmark -or $Before -or $Control)){throw 'Use RiderStudy with regular lighting and ice.'}
+$list=if($RiderStudy){"$key-Rider.shots"}elseif($ForestStudy){"$key-Forest.shots"}else{"$key.shots"}
 $shots=@(Get-Content -LiteralPath "$PSScriptRoot\$list" | Where-Object {$_ -match '^\s*\d'})
 if(!$shots.Count){throw "No camera positions for $key"}
 $folder="$root\Saved\LightStudy\$key"
+if($RiderStudy){$folder+="\Rider"}
 if($Before -and $Control){throw 'Use either -Before (lighting) or -Control (ice and forest).'}
 $tag=if($Before){'Before'}elseif($Control){'Control'}else{'Winter'}
 if($ForestStudy){$tag=if($ForestBaseline){'Forest-Baseline'}else{'Forest'}}
@@ -28,6 +31,7 @@ New-Item -ItemType Directory -Force -Path $result | Out-Null
 $log="$result\render.log"
 $editor="$EngineRoot\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 $paramsUE="`"$root\AlpinRacing.uproject`" /Engine/Maps/Entry -game -RenderOffscreen -windowed -ResX=1440 -ResY=810 -d3d12 -sm6 -AlpinCapture -AlpinLightStudy -StudyFrames=$Frames -NoSound -unattended -NoSplash -NoLiveCoding -NoP4 -NoAnalytics -Piste=$key -Rider=Classic -RacingMode=Modern -abslog=`"$log`""
+if($RiderStudy){$paramsUE+=' -AlpinRiderStudy -Multiprocess -ModelContextProtocolPort=8272 -corelimit=7'}
 if($ForestStudy){$paramsUE+=' -AlpinForestStudy -Multiprocess -ModelContextProtocolPort=8271 -corelimit=7'}
 if($ForestBaseline){$paramsUE+=' -StelvioForestBaseline'}
 if($Before){$paramsUE+=" -ini:Game:[AlpinScenery.$key]:SunElevation=0"}

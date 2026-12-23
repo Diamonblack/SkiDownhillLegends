@@ -1,6 +1,7 @@
 #include "RiderStudio.h"
 #include "AlpinMode.h"
 #include "RacerVisual.h"
+#include "SkiVisual.h"
 #include "RacingMode.h"
 #include "Components/PointLightComponent.h"
 #include "Camera/CameraComponent.h"
@@ -363,7 +364,7 @@ void AAlpinHUD::DrawStudio(const FRiderStudio& Studio){
 #if !UE_BUILD_SHIPPING
 bool AAlpinRacer::TestStudio(const FString& ReferencePath){
     using S=FRiderStudio;
-    if(!Studio||ReferenceFrames.empty())return false;
+    if(!Studio||ReferenceFrames.empty()||RaceSkis.Num()!=4||RacePoles.Num()!=2)return false;
     auto& Edit=*Studio;
     S::FLook Invalid;
     if(Invalid.Decode(TEXT("R1/99999999999"))||Invalid.Decode(TEXT("R1/0"))||
@@ -414,15 +415,75 @@ bool AAlpinRacer::TestStudio(const FString& ReferencePath){
         alpin::State Result;
         std::vector<alpin::State> Frames;
         if(!alpin::replay(TCHAR_TO_UTF8(*Data),Result,&Frames)||Frames.size()!=ReferenceFrames.size())return false;
+        // Exercise the same history lookup as replay, including the first
+        // contact tick and direct seeks back into a landing or edge change.
+        TGuardValue<Phase> ReplayMode(Mode,Phase::Replay);
+        TGuardValue<bool> UseReference(ReferenceReplay,true);
+        const FName Joints[]={TEXT("hls_1_c"),TEXT("bkn_c"),TEXT("kni_l"),TEXT("kni_r"),
+            TEXT("elb_1_l"),TEXT("elb_1_r"),TEXT("ctrl_stk_l"),TEXT("ctrl_stk_r")};
+        FVector Last[UE_ARRAY_COUNT(Joints)]{};
+        double MaxStep=0.;
+        int32 WorstTick=0;
+        FName WorstJoint;
+        FSkiChecks Contacts;
+        double WidestStart=0.,LongestOutside=0.,MaxCompression=0.;
+        int32 Touch=-100;
+        double BeforeTouch=0.;
+        TArray<TArray<FTransform>> Samples;
         for(size_t I=0;I<Frames.size();++I){
             const auto& A=Frames[I];
             const auto& B=ReferenceFrames[I];
             if(A.x!=B.x||A.y!=B.y||A.z!=B.z||A.speed!=B.speed||A.time!=B.time||
                A.tick!=B.tick||A.next!=B.next||A.contacts!=B.contacts||A.misses!=B.misses||A.grounded!=B.grounded)return false;
-            if(I%100==0){
-                PlaceRacer(0,&A);
-                if(!Athlete->IsVisible()||!Athlete->GetComponentTransform().IsValid())return false;
+            PlaceRacer(0,&A);
+            if(!Athlete->IsVisible()||!Athlete->GetComponentTransform().IsValid())return false;
+            Contacts.Sample(Athlete,A,RaceSkis[0],RaceSkis[1]);
+            for(const auto& Pole:RacePoles){
+                if(!Pole->IsVisible()||!Pole->GetComponentTransform().IsValid()||
+                   !FMath::IsNearlyEqual(Pole->GetComponentScale().Z,1.18,.0001))return false;
             }
+            const FVector Feet=(Athlete->GetSocketLocation(TEXT("frs_l"))+Athlete->GetSocketLocation(TEXT("frs_r")))*.5;
+            const auto Rotation=Athlete->GetComponentQuat();
+            const auto Local=[&](FName Name){
+                return Rotation.UnrotateVector(Athlete->GetSocketLocation(Name)-Feet);
+            };
+            const FVector LH=Local(TEXT("frs_l")),RH=Local(TEXT("frs_r"));
+            if(A.tick<2*alpin::Hz)WidestStart=FMath::Max(WidestStart,LH.X-RH.X);
+            const FVector Pelvis=Local(TEXT("bkn_c"));
+            // +X is left on the rig. Skip the edge change until the
+            // pelvis is actually on the inside of the new turn.
+            if(A.grounded&&FMath::Abs(A.steer)>.48&&Pelvis.X*A.steer<0.&&A.measuredSpeed()>25.){
+                const double Reach=A.steer>0.?FVector::Distance(Local(TEXT("hft_l")),LH):
+                                              FVector::Distance(Local(TEXT("hft_r")),RH);
+                LongestOutside=FMath::Max(LongestOutside,Reach);
+            }
+            // Pair the last airborne sample with its own landing window.
+            if(!A.grounded)BeforeTouch=Pelvis.Z;
+            else{
+                if(I>0&&!Frames[I-1].grounded)Touch=A.tick;
+                if(A.tick-Touch<=20)MaxCompression=FMath::Max(MaxCompression,BeforeTouch-Pelvis.Z);
+            }
+            for(int32 J=0;J<UE_ARRAY_COUNT(Joints);++J){
+                const FVector P=Local(Joints[J]);
+                if(P.ContainsNaN())return false;
+                if(I>0 && FVector::Distance(P,Last[J])>MaxStep){
+                    MaxStep=FVector::Distance(P,Last[J]);WorstTick=int32(I);WorstJoint=Joints[J];
+                }
+                Last[J]=P;
+            }
+            if(I%100==0)Samples.Add(Athlete->BoneSpaceTransforms);
+        }
+        UE_LOG(LogTemp,Display,TEXT("RIDER_RANGE model=%d start_span_cm=%.2f outside_cm=%.2f landing_drop_cm=%.2f"),
+            Model,WidestStart,LongestOutside,MaxCompression);
+        UE_LOG(LogTemp,Display,TEXT("RIDER_MOTION model=%d step_cm=%.3f frame=%d joint=%s seeks=%d"),
+            Model,MaxStep,WorstTick,*WorstJoint.ToString(),Samples.Num());
+        // Catch discontinuities larger than 10 cm per 10 ms in boot space.
+        if(!Contacts.Valid()||MaxStep>10.)return false;
+        for(int32 K=Samples.Num()-1;K>=0;--K){
+            PlaceRacer(0,&Frames[K*100]);
+            const auto& Bones=Athlete->BoneSpaceTransforms;
+            for(int32 J=0;J<Bones.Num();++J)
+                if(!Bones[J].IsValid()||!Bones[J].Equals(Samples[K][J],.0001))return false;
         }
         UE_LOG(LogTemp,Display,TEXT("RIDER_STUDIO_PASS model=%d slots=%d frames=%d gates=%d ms=%d"),Model,Colored,int32(Frames.size()),Result.next,alpin::millis(Result));
     }

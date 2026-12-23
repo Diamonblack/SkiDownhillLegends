@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Core/RaceSim.h"
 
-namespace alpin { struct Expression; }
+namespace alpin { struct Expression; struct RiderMotion; }
 class AActor;
 class UPoseableMeshComponent;
 using FAlpinMotionBank=TArray<TArray<TArray<FTransform>>>;
@@ -12,7 +12,7 @@ using FAlpinMotionBank=TArray<TArray<TArray<FTransform>>>;
 // caller should keep its existing procedural racer visible in that case.
 UPoseableMeshComponent* CreateRacerVisual(AActor* Owner,FAlpinMotionBank& Clips,const TCHAR* OverrideRider=nullptr);
 bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clips,const alpin::State& State,
-                       const alpin::Expression& Face,double ResultSeconds);
+                       const alpin::Expression& Face,double ResultSeconds,const alpin::RiderMotion* Motion);
 
 FName RacerAnkle(const UPoseableMeshComponent* Mesh, bool Right);
 

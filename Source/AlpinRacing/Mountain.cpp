@@ -8,6 +8,7 @@
 #include "AlpineForest.h"
 #include "RacerVisual.h"
 #include "Core/RacerExpression.h"
+#include "Core/RiderMotion.h"
 #include "SkiVisual.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PoseableMeshComponent.h"
@@ -1514,16 +1515,19 @@ void AAlpinRacer::PlaceRacer(int32 Index,const alpin::State* Snapshot){
     }
     const auto& S=*Snapshot;auto Pose=alpin::pose(S);
     bool Detailed=false;
+    alpin::RiderMotion Motion;
+    const bool Modern=!RacingMode::Legacy();
     if(Index==0 && Athlete){
         const bool Replay=Mode==Phase::Replay;
         const auto& History=Replay?(ReferenceReplay?ReferenceFrames:Previous):LiveTrail;
         const double FaceTime=Replay?RunoutFrame*alpin::Dt:ResultSeconds;
         const bool PersonalBest=HasRecord && !(Replay && ReferenceReplay);
         const auto Face=RacingMode::Legacy()?alpin::Expression{}:alpin::racerExpression(S,History,FaceTime,PersonalBest);
-        Detailed=UpdateRacerVisual(Athlete,Motions,S,Face,ResultSeconds);
+        if(Modern)Motion=alpin::rider::sample(S,History);
+        Detailed=UpdateRacerVisual(Athlete,Motions,S,Face,ResultSeconds,Modern?&Motion:nullptr);
     }
     if(Index==0 && Athlete)Athlete->SetVisibility(Detailed);
-    if(WithSkis)FitRaceSkis(Detailed?Athlete.Get():nullptr,S,Pose,RaceSkis[Index*2],RaceSkis[Index*2+1]);
+    if(WithSkis)FitRaceSkis(Detailed?Athlete.Get():nullptr,S,Pose,RaceSkis[Index*2],RaceSkis[Index*2+1],Motion.stride);
     FVector Grips[2];
     const bool HasGrips=Detailed && GetRacerHandPositions(Athlete,Grips[0],Grips[1]);
     const V Forward={std::cos(S.yaw),std::sin(S.yaw),0},Up={0,0,1};
@@ -1575,21 +1579,43 @@ void AAlpinRacer::PlaceRacer(int32 Index,const alpin::State* Snapshot){
         if(HasGrips){
             Grip=V{Grips[I].X*.01,Grips[I].Y*.01,Grips[I].Z*.01};
             const V Back=(Pose.tails[I]-Foot).norm();
-            // Phase 2 Aero World Cup Pole Tuck: tuck shafts tightly & horizontally along ribs/hips
-            // when in race tuck (S.tuck -> 1), flare cleanly for balance when carving upright.
-            const double TuckRaw=alpin::clamp(S.tuck,0.,1.);
-            const double TuckSmooth=TuckRaw*TuckRaw*(3.-2.*TuckRaw);
-            double LatFlare=FMath::Lerp(.24,.085,TuckSmooth);
-            double VertDrop=FMath::Lerp(-.24,.035,TuckSmooth);
-            double PoleLen=FMath::Lerp(1.14,1.18,TuckSmooth);
-            if(!S.grounded){
-                LatFlare=FMath::Lerp(LatFlare,.13,.65);
-                VertDrop=FMath::Lerp(VertDrop,-.06,.65);
+            const double TuckSmooth=alpin::rider::ease(S.tuck);
+            if(Modern){
+                // The inside basket trails low, the outside one swings clear.
+                // Keep shaft length constant from the grip through recovery.
+                const double Flight=Motion.airborne();
+                const double Inside=Motion.inside(Sign)*(1.-Flight),Outside=Motion.outside(Sign)*(1.-Flight);
+                const double Compact=alpin::rider::ease(Motion.tuck(S.tuck))*(1.-Inside-Outside)*(1.-Flight);
+                // After planting, the baskets rise behind the straightening arms.
+                const double Release=alpin::rider::ease((Motion.push-.43)/.48)*(1.-Motion.plant);
+                const double Sweep=.17+.21*Compact+.15*Outside+.09*Motion.push+.21*Release;
+                const double Drop=.35-.14*Compact-.21*Inside-.18*Flight+.38*Motion.push-1.32*Release;
+                const V Trail=Back*(1.-.84*Motion.plant)+Pose.right*(Sign*Sweep)
+                    -Up*(Drop+.68*Motion.plant);
+                constexpr double Length=1.18;
+                Pole=Grip+Trail.norm()*Length;
+                // Rotate a low basket up around the hand. Clamping only its
+                // height would change the length of the shaft during a push.
+                for(int Pass=0;Pass<2;++Pass){
+                    const double Floor=alpin::height(Pole.x,Pole.y)+.055;
+                    if(Pole.z>=Floor)break;
+                    const double Rise=alpin::clamp(Floor-Grip.z,-Length,Length);
+                    const V Horizontal=V{Trail.x,Trail.y,0.}.norm();
+                    Pole=Grip+Horizontal*std::sqrt(Length*Length-Rise*Rise)+Up*Rise;
+                }
+            }else{
+                double LatFlare=FMath::Lerp(.24,.085,TuckSmooth);
+                double VertDrop=FMath::Lerp(-.24,.035,TuckSmooth);
+                double PoleLen=FMath::Lerp(1.14,1.18,TuckSmooth);
+                if(!S.grounded){
+                    LatFlare=FMath::Lerp(LatFlare,.13,.65);
+                    VertDrop=FMath::Lerp(VertDrop,-.06,.65);
+                }
+                const double Chatter=S.grounded&&S.measuredSpeed()>18.
+                    ?0.011*alpin::clamp((S.measuredSpeed()-18.)/22.,0.,1.)*std::sin(S.x*6.3+I*2.1):0.;
+                Pole=Grip+Back*PoleLen+Pose.right*(Sign*LatFlare)+Up*(VertDrop+Chatter);
+                Pole.z=std::max(Pole.z,alpin::height(Pole.x,Pole.y)+.055);
             }
-            const double Chatter=S.grounded&&S.measuredSpeed()>18.
-                ?0.011*alpin::clamp((S.measuredSpeed()-18.)/22.,0.,1.)*std::sin(S.x*6.3+I*2.1):0.;
-            Pole=Grip+Back*PoleLen+Pose.right*(Sign*LatFlare)+Up*(VertDrop+Chatter);
-            Pole.z=std::max(Pole.z,alpin::height(Pole.x,Pole.y)+.055);
         }
         if(WithPoles){
             const FVector GPos=Cm(Grip),PPos=Cm(Pole),PAxis=PPos-GPos;

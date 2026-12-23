@@ -66,7 +66,7 @@ UStaticMesh* LoadRacePole(){
 }
 
 void FitRaceSkis(UPoseableMeshComponent* Athlete,const alpin::State& S,const alpin::Pose& Pose,
-                 UStaticMeshComponent* Left,UStaticMeshComponent* Right){
+                 UStaticMeshComponent* Left,UStaticMeshComponent* Right,double Stride){
     const bool Anchored=HasBootSockets(Athlete);
     const FVector Along=(CM(Pose.tips[0]+Pose.tips[1]-Pose.tails[0]-Pose.tails[1])-FVector(0,0,11)).GetSafeNormal();
     const FQuat Ground=FRotationMatrix::MakeFromXY(Along,CM(Pose.feet[1]-Pose.feet[0])).ToQuat();
@@ -90,7 +90,10 @@ void FitRaceSkis(UPoseableMeshComponent* Athlete,const alpin::State& S,const alp
         const double Sign=I?1.:-1.;
         auto& T=Skis[I];
         if(S.grounded){
-            FVector Dir=(Along-Across*(Sign*Convergence)).GetSafeNormal();
+            // Only the pushing ski turns outward. Limit toe-out by the
+            // available space between the tails, even on a narrow stance.
+            const double Skate=FMath::Min(.235*FMath::Max(0.,Sign*Stride),FMath::Max(0.,(Span-14.)/86.));
+            FVector Dir=(Along+Across*(Sign*(Skate-Convergence))).GetSafeNormal();
             const auto P=T.GetLocation();
             const FVector A=P-Dir*68.,B=P+Dir*98.;
             Dir.Z=100.*(alpin::height(B.X*.01,B.Y*.01)-alpin::height(A.X*.01,A.Y*.01))/166.;

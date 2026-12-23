@@ -10,7 +10,7 @@ class UStaticMeshComponent;
 UStaticMesh* LoadRaceSki();
 UStaticMesh* LoadRacePole();
 void FitRaceSkis(UPoseableMeshComponent* Athlete,const alpin::State& State,
-    const alpin::Pose& Pose,UStaticMeshComponent* Left,UStaticMeshComponent* Right);
+    const alpin::Pose& Pose,UStaticMeshComponent* Left,UStaticMeshComponent* Right,double Stride);
 
 struct FSkiChecks {
     int32 Samples=0;

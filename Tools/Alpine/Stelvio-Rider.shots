@@ -1,0 +1,15 @@
+# Centre tick (100 Hz), eye and aim along/across/up in m, horizontal FOV.
+# Paris 00:50.40 turn, 00:51.00 tuck. Match motion, not the broadcast clock.
+4386   15  21  3.0     .20 0 .70    10
+# Opposite turn, front quarter.
+7150   21 -17  1.0     .16 0 .68    10
+# 00:56-00:58.40, crest and absorption. The game jump is longer.
+7726    6  25  3.3     .16 0 .76    11
+# Same skier in the normal chase camera.
+7150    0  0 0     0 0 0     0
+# Rear three-quarter detail, entry through edge release.
+352   -9  8  5.2     .10 0 .7     21
+# 00:02.00-00:04.40 push off.
+120    -9  4  4.6     .15 0 .85    24
+# Side view of the same left turn as the chase camera.
+7150   7  25  3.9     .15 0 .70    10

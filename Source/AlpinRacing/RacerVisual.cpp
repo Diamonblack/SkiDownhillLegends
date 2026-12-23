@@ -1,6 +1,7 @@
 #include "RacerVisual.h"
 #include "RacingMode.h"
 #include "Core/RacerExpression.h"
+#include "Core/RiderMotion.h"
 #include "Materials/MaterialInterface.h"
 
 #include "Animation/AnimSequence.h"
@@ -61,6 +62,149 @@ void ApplyBrakePose(UPoseableMeshComponent* Mesh,double Weight){
     Mesh->MarkRefreshTransformDirty();
     Mesh->RefreshBoneTransforms();
 }
+// Solve in the imported +Y forward, +X left coordinate system. The bend
+// direction selects the anatomical side of the joint. Keep segment lengths
+// and wrist twist from the sampled pose, also at the limit of reach.
+void Reach(UPoseableMeshComponent* Mesh,FName Root,FName Hinge,FName Tip,
+           const FVector& Target,const FVector& Bend,bool LockBoot){
+    const int32 A=Mesh->GetBoneIndex(Root),B=Mesh->GetBoneIndex(Hinge),C=Mesh->GetBoneIndex(Tip);
+    if(A==INDEX_NONE||B==INDEX_NONE||C==INDEX_NONE)return;
+    const auto Start=Mesh->GetSocketTransform(Root,RTS_Component);
+    const auto Mid=Mesh->GetSocketTransform(Hinge,RTS_Component);
+    const FVector Upper=Mid.GetLocation()-Start.GetLocation();
+    const FVector Lower=Mesh->GetSocketTransform(Tip,RTS_Component).GetLocation()-Mid.GetLocation();
+    const FVector Arm=Target-Start.GetLocation();
+    const double L1=Upper.Size(),L2=Lower.Size();
+    if(L1<1.||L2<1.||Arm.IsNearlyZero())return;
+    const FVector Axis=Arm.GetSafeNormal();
+    const FVector Pole=FVector::VectorPlaneProject(Bend,Axis).GetSafeNormal();
+    if(Pole.IsNearlyZero())return;
+    const double D=FMath::Clamp(Arm.Size(),FMath::Abs(L1-L2)+.1,L1+L2-.1);
+    const double Along=(L1*L1-L2*L2+D*D)/(2.*D);
+    const FVector NewUpper=Axis*Along+Pole*FMath::Sqrt(FMath::Max(0.,L1*L1-Along*Along));
+    const FQuat Swing=FQuat::FindBetweenVectors(Upper,NewUpper);
+    const FQuat Fold=FQuat::FindBetweenVectors(Lower,Axis*D-NewUpper);
+    auto& Bones=Mesh->BoneSpaceTransforms;
+    const FQuat Parent=Start.GetRotation()*Bones[A].GetRotation().Inverse();
+    Bones[A].SetRotation((Parent.Inverse()*Swing*Start.GetRotation()).GetNormalized());
+    Bones[B].SetRotation(((Swing*Start.GetRotation()).Inverse()*Fold*Mid.GetRotation()).GetNormalized());
+    if(LockBoot){
+        const auto Boot=Mesh->GetSocketTransform(Tip,RTS_Component).GetRotation();
+        Bones[C].SetRotation(((Fold*Mid.GetRotation()).Inverse()*Boot).GetNormalized());
+    }
+}
+
+// Let the legs finish the previous arc while the hands close. The
+// longer, signed balance history is continuous over a change of edges.
+double CarveBank(const alpin::RiderMotion& M){
+    const double Carry=M.carry*(1.-FMath::Abs(M.edge));
+    return M.edge+.60*Carry;
+}
+
+void Ride(UPoseableMeshComponent* Mesh,const alpin::State& S,const alpin::RiderMotion& M){
+    using alpin::rider::ease;
+    const double Flight=M.airborne();
+    const double Contact=1.-Flight;
+    const double Edge=CarveBank(M)*Contact,Angle=FMath::Abs(Edge);
+    const double Drive=ease((Angle-.19)/.63)*ease((S.measuredSpeed()-8.)/15.)*(1.-S.brake);
+    const double Across=FMath::Sign(Edge)*Drive;
+    // Arms follow the filtered balance channel. Multiplying it by the
+    // faster edge a second time snapped the hands shut on a reversal.
+    const double Open=FMath::Abs(M.reach)*Contact;
+    const double Tuck=M.tuck(S.tuck)*(1.-S.brake)*Contact;
+    const double Breath=std::sin(S.tick*alpin::Dt*3.8)*(.75-.45*Angle);
+    const double Flex=Contact*M.support*3.4;
+    // Keep knee travel visible through takeoff. Unfold before touchdown
+    // so the separate landing response has room to absorb the impact.
+    const double FoldLegs=M.retract*(1.-M.prepare);
+    // The feet come up under the body first. Extend for contact, then
+    // let the knees take the impulse before the upper body follows it.
+    const double Gather=Flight*ease((M.flight-.04)/.28)*(1.-M.prepare);
+    const double Brace=Flight*M.prepare;
+    const double Follow=M.absorb*ease((M.landing-.04)/.28);
+    // The pelvis moves across the skis. Retarget both ankles by the inverse
+    // shift: the common boot-centering pass then puts the feet back on snow.
+    const FVector Shift(-5.5*Edge-10.5*Across,5.*M.push-4.*Follow+2.*Drive-3.*FoldLegs,
+        -Flex-12.*FoldLegs-3.5*Drive-12.5*M.absorb-3.5*M.push+5.*Brace-5.*Gather);
+    const double Lift=16.*Open+6.*Drive*(1.-Tuck*(1.-Open))+5.*Tuck-32.*M.push+Breath
+                      +6.*M.rise-7.*FoldLegs
+                      +8.*Flight+5.*Brace-14.*Follow;
+    auto Turn=[](const FVector& Axis,double Degrees){
+        return FQuat(Axis,FMath::DegreesToRadians(Degrees));
+    };
+    // Counter-angulation keeps the shoulders above the loaded outside leg.
+    const FQuat Chest=Turn(FVector::UpVector,-8.*Edge-5.*Across+8.*M.stride)*
+        Turn(FVector::RightVector,12.*Edge+6.*Across-6.*M.stride)*Turn(FVector::ForwardVector,Lift);
+    const FQuat Back=FQuat::Slerp(FQuat::Identity,Chest,.44);
+    const FQuat Head=Turn(FVector::UpVector,M.look)*Turn(FVector::RightVector,18.*Edge+5.*Across)*
+        Turn(FVector::ForwardVector,7.*Tuck+5.*Open+4.*Flight+4.*Follow-2.*M.push);
+    auto Rotate=[&](FName Name,const FQuat& Inherited,const FQuat& Delta){
+        const int32 Index=Mesh->GetBoneIndex(Name);
+        if(Index==INDEX_NONE)return;
+        const auto Parent=Mesh->GetSocketTransform(Mesh->GetParentBone(Name),RTS_Component).GetRotation();
+        auto& Bone=Mesh->BoneSpaceTransforms[Index];
+        Bone.SetRotation((Parent.Inverse()*Inherited.Inverse()*Delta*Parent*Bone.GetRotation()).GetNormalized());
+    };
+    Rotate(TEXT("rkn_c"),FQuat::Identity,Back);
+    Rotate(TEXT("brs_c"),Back,Chest);
+    Rotate(TEXT("hls_1_c"),Chest,Head);
+
+    for(bool Right:{false,true}){
+        const double Side=Right?1.:-1.;
+        const FName Hip=Right?TEXT("hft_r"):TEXT("hft_l"),Knee=Right?TEXT("kni_r"):TEXT("kni_l");
+        const FName Foot=RacerAnkle(Mesh,Right);
+        auto At=[&](FName Joint){return Mesh->GetSocketTransform(Joint,RTS_Component).GetLocation();};
+        // +X is the left of the imported rig. The shared boot-centering
+        // pass moves the hips over the supporting ski as the other trails.
+        const double Kick=FMath::Max(0.,M.stride*Side);
+        // The outside leg reaches down the hill while the inside boot
+        // leads. The knee follows the edge instead of rotating the trunk.
+        const double Loaded=FMath::Max(0.,-Side*Across);
+        const double Short=FMath::Max(0.,Side*Across);
+        const FVector Step(-Side*(31.*Kick+4.*Loaded+5.*Short),-18.*Kick+6.*Short-2.*Loaded,0.);
+        const FVector ShinGuide=At(Knee)-At(Hip)+FVector(-Side*8.*Kick-6.*Across,7.*Short,0.);
+        if(!Shift.IsNearlyZero(.01)||!Step.IsNearlyZero(.01))
+            Reach(Mesh,Hip,Knee,Foot,At(Foot)-Shift+Step,ShinGuide,true);
+
+        const FName Shoulder=Right?TEXT("slt_2_r"):TEXT("slt_2_l");
+        const FName Elbow=Right?TEXT("elb_1_r"):TEXT("elb_1_l"),Grip=HandAnchor(Mesh,Right);
+        const FVector Start=At(Shoulder);
+        // Reach in the rotated chest frame, then solve on the still-cached
+        // sampled pose. One hierarchy refresh propagates all corrections.
+        FVector Hand=Chest.RotateVector(At(Grip)-Start);
+        const double Inside=M.inside(Side)*Contact,Outside=M.outside(Side)*Contact;
+        Hand=FMath::Lerp(Hand,FVector(Side*11.,34.,-4.),Tuck*.88);
+        Hand=FMath::Lerp(Hand,FVector(-Side*18.,17.,-43.),Inside);
+        Hand=FMath::Lerp(Hand,FVector(-Side*10.,38.,-13.),Outside);
+        // Keep both wrists in front through the crest. Open from the
+        // narrow flight position while the legs reach for the slope.
+        const FVector AirHand(Side*(8.-21.*M.prepare),39.+3.*M.prepare,-13.-6.*M.prepare);
+        Hand=FMath::Lerp(Hand,AirHand,Flight);
+        Hand=FMath::Lerp(Hand,FVector(Side*9.,40.,-2.),FoldLegs*.85);
+        Hand=FMath::Lerp(Hand,FVector(-Side*15.,43.,-8.),M.absorb*.85);
+        FVector Guide(-Side*(.64+.50*Inside),-.72,-1.);
+        const double PushBlend=ease(M.push*2.35);
+        if(PushBlend>0.){
+            const double Sweep=3.21*M.push;
+            const FVector Stroke(-Side*(17.+9.*M.push),47.*std::cos(Sweep)-Side*5.*M.stride,
+                                 -43.*std::sin(Sweep)-6.+Side*4.*M.stride);
+            Hand=FMath::Lerp(Hand,Stroke,PushBlend);
+            // Rotate the bend plane with the stroke. A fixed pole vector
+            // becomes parallel to the forearm on the backswing and flips.
+            const FVector SwingGuide(-Side*.68,Stroke.Z/46.,-Stroke.Y/46.);
+            Guide=FMath::Lerp(Guide,SwingGuide,PushBlend);
+        }
+        const double Controlled=FMath::Max3(Open,Tuck,FMath::Max(Flight,FoldLegs));
+        const double Blend=FMath::Max3(Controlled,M.absorb,PushBlend);
+        if(Blend>0.){
+            const FVector Bend=FMath::Lerp((At(Elbow)-Start).GetSafeNormal(),Chest.UnrotateVector(Guide),Blend);
+            Reach(Mesh,Shoulder,Elbow,Grip,Start+Chest.UnrotateVector(Hand),Bend,false);
+        }
+    }
+    Mesh->MarkRefreshTransformDirty();
+    Mesh->RefreshBoneTransforms();
+}
+
 // The remaster's jaw and lip joints are direct children of the head. Convert
 // anatomical directions from the bind pose, independent of animated head roll.
 FVector ApplyExpression(UPoseableMeshComponent* Mesh,const alpin::Expression& Pose){
@@ -186,7 +330,7 @@ UPoseableMeshComponent* CreateRacerVisual(AActor* Owner,FAlpinMotionBank& Clips,
 }
 
 bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clips,const alpin::State& S,
-                       const alpin::Expression& Face,double ResultSeconds){
+                       const alpin::Expression& Face,double ResultSeconds,const alpin::RiderMotion* Motion){
     if(!IsValid(Mesh) || Clips.Num()!=UE_ARRAY_COUNT(ClipNames))return false;
     auto& Bones=Mesh->BoneSpaceTransforms;
     if(Bones.Num()!=Clips[0][0].Num())return false;
@@ -205,16 +349,22 @@ bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clip
     };
     // All weights and phases derive from the current replay frame. Starting,
     // scrubbing and pausing never depend on the previous render frame.
-    if(S.tuck<.02)Layer(0,-1.);
+    if(Motion)Layer(9,Motion->tuck(S.tuck));
+    else if(S.tuck<.02)Layer(0,-1.);
     else if(S.tuck>.98)Layer(1,-1.);
     else Layer(9,S.tuck);
     const double Turn=alpin::clamp(std::abs(S.steer)/.88,0.,1.);
-    Layer(S.steer<0?2:3,-1.,Turn*Turn*(3.-2.*Turn));
+    const double SignedBank=Motion?CarveBank(*Motion):S.steer;
+    const double BankWeight=Motion?FMath::Abs(SignedBank):Turn*Turn*(3.-2.*Turn);
+    Layer(SignedBank<0?2:3,Motion?.5:-1.,BankWeight);
     // Leg extension can precede the torso. Blend only the lower chains
     // into the measured tuck phase, leaving the upper-body clip intact.
     if(S.modern.initialized&&S.grounded){
         const double KneeTuck=alpin::clamp(1.-S.modern.legExtension+.18*S.modern.flexion,0.,1.);
-        const double Blend=alpin::clamp(3.*FMath::Abs(KneeTuck-S.tuck),0.,1.)*(1.-.55*Turn);
+        // The physical leg actuator initializes over the first 17 ticks.
+        const double Blend=alpin::clamp(3.*FMath::Abs(KneeTuck-S.tuck),0.,1.)*(1.-.55*Turn)*
+            (Motion?1.-Motion->rise:1.)*
+            alpin::rider::ease((S.tick-8.)/16.);
         if(Blend>.001){
             const auto& TuckClip=Clips[9];
             const double Frame=KneeTuck*(TuckClip.Num()-1);
@@ -232,7 +382,22 @@ bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clip
             }
         }
     }
-    if(!S.grounded){
+    if(Motion){
+        using alpin::rider::ease;
+        const double Air=Motion->flight;
+        if(Air>0.){
+            // Preserve the launch pose across first contact. The landing clip
+            // follows the measured touchdown time even on a short hop.
+            // The first takeoff key is a full tuck, even on an upright
+            // approach. Carry the actual posture over the lip and phase
+            // the flight in as the athlete pulls the skis up.
+            const double Mix=ease(Air/.24)*(1.-ease((Motion->landing-.14)/.86));
+            Layer(4,Air/.26,Mix*.38);
+            Layer(5,-1.,Mix*.88*ease((Air-.05)/.25));
+            Layer(6,.12*Motion->prepare+.88*ease(Motion->landing),
+                  Mix*.92*FMath::Max(Motion->prepare,ease(Motion->landing/.25)));
+        }
+    }else if(!S.grounded){
         Layer(4,S.air/.17,alpin::clamp(S.air/.06,0.,1.));
         Layer(5,-1.,alpin::clamp((S.air-.12)/.08,0.,1.));
         if(S.modern.initialized)Layer(7,.5,.5*S.modern.flexion);
@@ -249,12 +414,14 @@ bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clip
     Mesh->MarkRefreshTransformDirty();
     Mesh->RefreshBoneTransforms();
 
-    // Phase 2 Procedural Athlete Micro-Dynamics (100% deterministic & replay-safe;
-    // operates strictly above pelvis bkn_c so ankle/ski binding anchors frs_l/r remain exact).
-    if(IsOriginalRig(Mesh)){
-        // Ease the extension away during hard edging and landing compression.
+    const bool RaceRig=IsOriginalRig(Mesh);
+    if(RaceRig){
         const double Brake=S.grounded&&!S.crashed?S.brake*(1.-.6*Turn)*(1.-S.impact):0.;
         if(Brake>0.)ApplyBrakePose(Mesh,Brake);
+    }
+    if(Motion&&RaceRig){
+        Ride(Mesh,S,*Motion);
+    }else if(RaceRig){
         auto ApplyComponentDelta=[&](const FName BoneName,const FQuat& DeltaCS){
             const int32 Idx=Mesh->GetBoneIndex(BoneName);
             if(Idx==INDEX_NONE)return;
@@ -321,8 +488,8 @@ bool UpdateRacerVisual(UPoseableMeshComponent* Mesh,const FAlpinMotionBank& Clip
     // The supplied boots measure 11 cm in a tuck and about 9.5 cm on edge.
     // The sole rolls over its outer rim partway through the edge transition.
     const FVector Contact=Vec(P.feet[0]+P.feet[1])*50.;
-    const double Bank=S.grounded?Turn*Turn*(3.-2.*Turn):0.;
-    const double Ankle=3.7+(IsOriginalRig(Mesh)?11.+4.4*Bank-6.*Bank*Bank:10.+std::abs(S.steer));
+    const double Bank=S.grounded?BankWeight:0.;
+    const double Ankle=3.7+(RaceRig?11.+4.4*Bank-6.*Bank*Bank:10.+std::abs(S.steer));
     const FVector Origin=Contact+Base.GetUpVector()*Ankle-Rotation.RotateVector(Boots);
     Mesh->SetWorldLocationAndRotation(Origin,Rotation,false,nullptr,ETeleportType::TeleportPhysics);
     if(!JawDelta.IsZero()){

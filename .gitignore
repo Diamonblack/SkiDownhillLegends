@@ -102,6 +102,7 @@ Geo/FIS/*.txt
 !/Tools/Alpine/check_stelvio_december.py
 !/Tools/Alpine/compare_audio.py
 !/Tools/Alpine/Stelvio-Forest.shots
+!/Tools/Alpine/Stelvio-Rider.shots
 !/Tools/Alpine/StelvioBenchmark.py
 !/Tools/Alpine/build_race_ice.py
 !/Tools/Alpine/build_skin.py

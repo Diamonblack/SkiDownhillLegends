@@ -55,7 +55,10 @@ public:
         const FString Key=UTF8_TO_TCHAR(alpin::Practice->key);
         Directory=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("LightStudy")/Key);
         const bool ForestStudy=FParse::Param(FCommandLine::Get(),TEXT("AlpinForestStudy"));
-        const FString Path=FPaths::ProjectDir()/TEXT("Tools/Alpine")/(Key+(ForestStudy?TEXT("-Forest.shots"):TEXT(".shots")));
+        const bool RiderStudy=FParse::Param(FCommandLine::Get(),TEXT("AlpinRiderStudy"));
+        if(RiderStudy)Directory/=TEXT("Rider");
+        const TCHAR* Suffix=RiderStudy?TEXT("-Rider.shots"):ForestStudy?TEXT("-Forest.shots"):TEXT(".shots");
+        const FString Path=FPaths::ProjectDir()/TEXT("Tools/Alpine")/(Key+Suffix);
         TArray<FString> Rows;
         FFileHelper::LoadFileToStringArray(Rows,*Path);
         Benchmark=FParse::Param(FCommandLine::Get(),TEXT("AlpinStudyBenchmark"));
